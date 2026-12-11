@@ -1049,32 +1049,81 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     wrap.className = "image-message";
     var status = document.createElement("div");
     status.className = "image-status";
-    status.textContent = "Generating image...";
+    status.textContent = msg.image
+      ? "Generating image..."
+      : "Preparing your image...";
     wrap.appendChild(status);
     var img = document.createElement("img");
     img.className = "generated-image";
     img.alt = msg.imagePrompt || "Generated image";
     img.hidden = true;
     var loaded = false;
-    var failTimer = setTimeout(function () {
-      if (!loaded) {
+    var attempt = 0;
+    var startedAt = Date.now();
+    var tick = setInterval(function () {
+      if (loaded) return;
+      var secs = Math.floor((Date.now() - startedAt) / 1000);
+      if (!retryAt || Date.now() >= retryAt) {
         status.textContent =
-          "Image failed to load — the free image service may be rate-limited. Wait 45 seconds and try again.";
+          "Generating image... " + secs + "s" +
+          (attempt > 0 ? " (try " + (attempt + 1) + ")" : "");
       }
-    }, 120000);
+    }, 1000);
+    var retryAt = 0;
+    function imageUrlFor(attemptNo) {
+      var prompt = encodeURIComponent(msg.enhancedPrompt || msg.imagePrompt || "");
+      var seed = Math.floor(Math.random() * 1000000);
+      // Alternate hosts: each has its own free-limit pool.
+      if (attemptNo % 2 === 1) {
+        return (
+          "https://gen.pollinations.ai/image/" + prompt +
+          "?width=768&height=768&seed=" + seed
+        );
+      }
+      return (
+        POLL_IMAGE_BASE + prompt +
+        "?width=768&height=768&model=turbo&nologo=true&seed=" + seed
+      );
+    }
+    function tryLoad() {
+      img.src = attempt === 0 ? msg.image : imageUrlFor(attempt);
+    }
     img.addEventListener("load", function () {
       loaded = true;
-      clearTimeout(failTimer);
+      clearInterval(tick);
       status.hidden = true;
       img.hidden = false;
+      msg.image = img.src;
+      openLink.href = img.src;
+      downloadLink.href = img.src;
     });
     img.addEventListener("error", function () {
-      loaded = true;
-      clearTimeout(failTimer);
-      status.textContent =
-        "Image failed to load — the free image service may be rate-limited. Wait 45 seconds and try again.";
+      if (loaded) return;
+      attempt++;
+      if (attempt > 5) {
+        loaded = true;
+        clearInterval(tick);
+        status.textContent =
+          "Image could not be generated — the free image service is very busy right now. Please try again in a minute.";
+        return;
+      }
+      // The free limit is about one image per 45 seconds, so wait
+      // longer between tries and keep the user informed.
+      var waitSecs = [8, 15, 25, 35, 45][attempt - 1] || 45;
+      retryAt = Date.now() + waitSecs * 1000;
+      var countdown = setInterval(function () {
+        var left = Math.ceil((retryAt - Date.now()) / 1000);
+        if (left <= 0) {
+          clearInterval(countdown);
+          retryAt = 0;
+          tryLoad();
+        } else {
+          status.textContent =
+            "Image service is busy — retrying in " + left + "s...";
+        }
+      }, 500);
     });
-    img.src = msg.image;
+    if (msg.image) tryLoad();
     wrap.appendChild(img);
     var links = document.createElement("div");
     links.className = "image-links";
@@ -1352,7 +1401,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     return (
       POLL_IMAGE_BASE +
       encodeURIComponent(prompt) +
-      "?width=768&height=768&seed=" +
+      "?width=768&height=768&model=flux&nologo=true&seed=" +
       seed
     );
   }
@@ -1379,21 +1428,89 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       showError("That image prompt is longer than 1,000 characters. Please shorten it and try again.");
       return;
     }
-    var waitMs = imageGapWaitMs();
-    if (waitMs > 0) {
-      showError(
-        "The free image service allows one image every 45 seconds. Please wait " +
-          Math.ceil(waitMs / 1000) +
-          " more seconds."
-      );
-      return;
-    }
-    var assistantMsg = { role: "assistant", content: "", image: pollinationsImageUrl(prompt), imagePrompt: prompt };
+    // The free image service allows about one image every 45 seconds
+    // per connection. Instead of refusing, the image card waits and
+    // retries on its own until the service accepts it.
+    var assistantMsg = { role: "assistant", content: "", image: "", imagePrompt: prompt };
     chat.messages.push(assistantMsg);
     saveChats();
     renderChatList();
     renderMessages();
     markImageSent();
+    enhanceImagePrompt(prompt).then(function (detailed) {
+      assistantMsg.image = pollinationsImageUrl(detailed);
+      assistantMsg.enhancedPrompt = detailed;
+      saveChats();
+      renderMessages();
+    });
+  }
+
+  // Turn a short or Hinglish request into a detailed English image
+  // prompt, keeping every detail the user asked for. Falls back to the
+  // original words if anything goes wrong, so images never block on it.
+  function enhanceImagePrompt(prompt) {
+    if (!proxyConfigured()) return Promise.resolve(prompt);
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, 15000);
+    return fetch(PROXY_URL + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: TIERS.low.model,
+        stream: true,
+        messages: [
+          {
+            role: "system",
+            content:
+              "You write prompts for an image generator. Rewrite the user's request as one detailed English image prompt. Keep every subject, colour, place, style and detail they asked for exactly; add lighting, composition and quality details only where they did not specify. If they asked for text in the image, quote it exactly. Reply with the prompt only, no explanation, under 120 words."
+          },
+          { role: "user", content: prompt }
+        ]
+      })
+    })
+      .then(function (res) {
+        if (!res.ok || !res.body) throw new Error("enhance failed");
+        var reader = res.body.getReader();
+        var decoder = new TextDecoder();
+        var buffer = "";
+        var out = "";
+        function pump() {
+          return reader.read().then(function (result) {
+            if (result.done) return out;
+            buffer += decoder.decode(result.value, { stream: true });
+            var lines = buffer.split("\n");
+            buffer = lines.pop();
+            lines.forEach(function (line) {
+              line = line.trim();
+              if (line.indexOf("data:") !== 0) return;
+              var data = line.slice(5).trim();
+              if (!data || data === "[DONE]") return;
+              try {
+                var parsed = JSON.parse(data);
+                var delta =
+                  parsed.choices &&
+                  parsed.choices[0] &&
+                  parsed.choices[0].delta;
+                if (delta && delta.content) out += delta.content;
+              } catch (e) {
+                // Ignore malformed chunks.
+              }
+            });
+            return pump();
+          });
+        }
+        return pump();
+      })
+      .then(function (out) {
+        clearTimeout(timer);
+        var cleaned = (out || "").trim().replace(/^["']|["']$/g, "");
+        return cleaned.length >= 10 ? cleaned.slice(0, 900) : prompt;
+      })
+      .catch(function () {
+        clearTimeout(timer);
+        return prompt;
+      });
   }
 
   // ---------- Chat streaming with automatic provider fallback ----------
