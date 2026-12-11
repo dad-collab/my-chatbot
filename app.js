@@ -1,8 +1,8 @@
 // infoAI — a personal AI chat interface.
 //
 // What it does:
-// - Chat with streaming replies. The primary path uses the owner's built-in
-//   key, so replies are instant with no waiting. If the primary path hits
+// - Chat with streaming replies. The primary path goes through the owner's
+//   private proxy server, so replies are instant with no waiting. If the primary path hits
 //   its limit (402/429) or fails, the app automatically tries the free
 //   keyless fallback instead of giving up. The fallback has its own limits:
 //   one reply at a time, at least 45 seconds between replies, up to 100
@@ -19,33 +19,39 @@
 // - Code: HTML code blocks get a Run button that opens a sandboxed preview.
 // - All chat calls are OpenAI-compatible.
 // Settings and chats live only in this browser's localStorage. Visitors
-// are never asked for a key, and no key is written into this file except
-// the owner's key below (see OWNER_GEMINI_KEY).
+// are never asked for a key, and no key is written into this file. The
+// secret key lives only on the proxy server (see PROXY_URL below).
 
-// The owner's API key for the primary path, built into the app so visitors
-// never see a key prompt and never need a key of their own. The owner
-// pastes their real key here (replacing the placeholder) before uploading.
-// WARNING: this file is uploaded to a public repo, so anyone who reads it
-// can see the key. Use a key you can rotate, keep an eye on its usage, and
-// never paste a key that also unlocks other services.
-// Until a real key is pasted, the app runs on the free keyless fallback
-// (replies come with a short wait between messages).
-var OWNER_GEMINI_KEY = "AQ.Ab8RN6I73Ex76GTFa2xqvEHTm0_hJfLG5_CtOPHuBwTHdlPXvA";
+// Address of the owner's private proxy server (the primary path). The
+// proxy holds the secret API key on the server, so the key never appears
+// in this file or in the public repo. The owner pastes the proxy address
+// here (replacing the placeholder) before uploading, for example:
+//   var PROXY_URL = "https://infoai-proxy.vercel.app";
+// No slash at the end. Until a real address is pasted, the app runs on
+// the free keyless fallback (replies come with a short wait between
+// messages).
+var PROXY_URL = "https://infoai-proxy.vercel.app";
 
 (function () {
   "use strict";
 
   // ---------- Providers and model tiers (verified endpoints) ----------
 
-  // The primary path (built-in owner key) and the free keyless fallback.
-  // Provider names never appear in the UI; they live only in this code.
+  // The primary path (the owner's proxy server) and the free keyless
+  // fallback. Provider names never appear in the UI; they live only in
+  // this code. The browser never holds a key: the proxy adds it.
   var PROVIDERS = {
     gemini: {
-      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-      needsKey: true
+      baseUrl:
+        typeof PROXY_URL === "string" ? PROXY_URL.replace(/\/+$/, "") : "",
+      chatPath: "/api/chat",
+      modelsPath: "/api/chat",
+      needsKey: false
     },
     pollinations: {
       baseUrl: "https://text.pollinations.ai/openai",
+      chatPath: "/chat/completions",
+      modelsPath: "/models",
       needsKey: false
     }
   };
@@ -71,12 +77,12 @@ var OWNER_GEMINI_KEY = "AQ.Ab8RN6I73Ex76GTFa2xqvEHTm0_hJfLG5_CtOPHuBwTHdlPXvA";
   var DEFAULT_TIER = "medium";
   var POLLINATIONS_MODEL = "openai-fast";
 
-  // The owner key is present only once a real key replaces the placeholder.
-  function ownerKeyPresent() {
+  // The proxy is usable only once a real address replaces the placeholder.
+  function proxyConfigured() {
     return (
-      typeof OWNER_GEMINI_KEY === "string" &&
-      OWNER_GEMINI_KEY !== "" &&
-      OWNER_GEMINI_KEY !== "PASTE_OWNER_GEMINI_KEY_HERE"
+      typeof PROXY_URL === "string" &&
+      PROXY_URL.indexOf("https://") === 0 &&
+      PROXY_URL !== "PASTE_PROXY_URL_HERE"
     );
   }
   var DEFAULT_SYSTEM_PROMPT =
@@ -306,12 +312,9 @@ var OWNER_GEMINI_KEY = "AQ.Ab8RN6I73Ex76GTFa2xqvEHTm0_hJfLG5_CtOPHuBwTHdlPXvA";
     return POLLINATIONS_MODEL;
   }
 
-  function authHeaders(providerId) {
-    var headers = { "Content-Type": "application/json" };
-    if (providerId === PRIMARY_PROVIDER && ownerKeyPresent()) {
-      headers["Authorization"] = "Bearer " + OWNER_GEMINI_KEY;
-    }
-    return headers;
+  // No key ever leaves the browser: the proxy adds it on the server.
+  function authHeaders() {
+    return { "Content-Type": "application/json" };
   }
 
   function setBackendStatus(state, text) {
@@ -795,14 +798,14 @@ var OWNER_GEMINI_KEY = "AQ.Ab8RN6I73Ex76GTFa2xqvEHTm0_hJfLG5_CtOPHuBwTHdlPXvA";
     modelSelect.hidden = false;
   }
 
-  // Connectivity check only: GET the model list on the primary path when
-  // the owner key is present, otherwise on the keyless fallback. It only
+  // Connectivity check only: ping the proxy when it is configured,
+  // otherwise check the keyless fallback. It only
   // sets the backend status; the picker is static and never depends on it.
   function checkBackend() {
     updateProviderStatus();
-    var providerId = ownerKeyPresent() ? PRIMARY_PROVIDER : FALLBACK_PROVIDER;
+    var providerId = proxyConfigured() ? PRIMARY_PROVIDER : FALLBACK_PROVIDER;
     var cfg = providerById(providerId);
-    return fetch(cfg.baseUrl + "/models", { method: "GET", headers: authHeaders(providerId) })
+    return fetch(cfg.baseUrl + cfg.modelsPath, { method: "GET", headers: authHeaders() })
       .then(function (res) {
         if (!res.ok) throw new Error("HTTP " + res.status);
         return res.json();
@@ -1094,7 +1097,7 @@ var OWNER_GEMINI_KEY = "AQ.Ab8RN6I73Ex76GTFa2xqvEHTm0_hJfLG5_CtOPHuBwTHdlPXvA";
   // Why a provider cannot be tried right now, or null if it can. Reasons
   // are internal only; the user never sees provider names or these details.
   function providerSkipReason(id, text) {
-    if (id === PRIMARY_PROVIDER && !ownerKeyPresent()) return "no owner key";
+    if (id === PRIMARY_PROVIDER && !proxyConfigured()) return "proxy not configured";
     if (id === FALLBACK_PROVIDER) {
       if (text.length > POLLINATIONS_MAX_CHARS) return "message longer than 16,000 characters";
       var waitMs = pollinationsGapWaitMs();
@@ -1133,9 +1136,9 @@ var OWNER_GEMINI_KEY = "AQ.Ab8RN6I73Ex76GTFa2xqvEHTm0_hJfLG5_CtOPHuBwTHdlPXvA";
       stream: true
     };
 
-    return fetch(provider.baseUrl + "/chat/completions", {
+    return fetch(provider.baseUrl + provider.chatPath, {
       method: "POST",
-      headers: authHeaders(providerId),
+      headers: authHeaders(),
       body: JSON.stringify(payload),
       signal: abortController.signal
     })
@@ -1257,7 +1260,7 @@ var OWNER_GEMINI_KEY = "AQ.Ab8RN6I73Ex76GTFa2xqvEHTm0_hJfLG5_CtOPHuBwTHdlPXvA";
       return "rate limited" + (detail ? " (" + detail + ")" : "");
     }
     if (status === 401 || status === 403) {
-      return "API key rejected";
+      return "request rejected";
     }
     return "HTTP " + status + (detail ? ": " + detail : "");
   }
@@ -1267,7 +1270,7 @@ var OWNER_GEMINI_KEY = "AQ.Ab8RN6I73Ex76GTFa2xqvEHTm0_hJfLG5_CtOPHuBwTHdlPXvA";
   // brand-neutral: the user never sees provider names or failure details.
   function runChain(chat, assistantMsg, assistantRow, extra, userText) {
     var ordered = [];
-    if (ownerKeyPresent()) ordered.push(PRIMARY_PROVIDER);
+    if (proxyConfigured()) ordered.push(PRIMARY_PROVIDER);
     ordered.push(FALLBACK_PROVIDER);
 
     var candidates = [];
