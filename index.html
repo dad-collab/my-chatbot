@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Chat</title>
+<title>infoAI</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2310a37f'/%3E%3Cpath d='M8 10h16M8 16h16M8 22h10' stroke='white' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
@@ -27,7 +27,7 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06-.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         Settings
       </button>
-      <p class="sidebar-note" id="providerStatus">Provider: not set yet</p>
+      <p class="sidebar-note" id="providerStatus">Assistant: infoAI</p>
       <p class="sidebar-note" id="backendStatus">Backend: not checked yet</p>
     </div>
   </aside>
@@ -39,7 +39,6 @@
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
       </button>
       <select id="modelSelect" class="model-select" aria-label="Model"></select>
-      <input id="modelInput" class="model-input" type="text" placeholder="Model name (e.g. openai-fast)" aria-label="Model name" hidden>
       <span class="header-title" id="headerTitle">New chat</span>
       <button id="regenerateBtn" class="icon-btn" type="button" title="Regenerate last reply" aria-label="Regenerate last reply" hidden>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
@@ -83,88 +82,30 @@
         </button>
       </div>
       <p class="composer-note" id="composerNote">AI can make mistakes. Check important info.</p>
+      <p class="app-credit">Developed by ZINX</p>
     </div>
   </main>
 </div>
 
-<!-- First-run setup: pick a provider before the first chat. -->
+<!-- First-run setup: welcome screen before the first chat. -->
 <div class="setup-screen" id="setupScreen" hidden>
   <div class="setup-panel">
     <div class="setup-logo" aria-hidden="true">
       <svg viewBox="0 0 32 32" width="48" height="48"><rect width="32" height="32" rx="7" fill="#10a37f"/><path d="M8 10h16M8 16h16M8 22h10" stroke="white" stroke-width="2.5" stroke-linecap="round"/></svg>
     </div>
-    <h1>Welcome to Chat</h1>
-    <p class="setup-intro">Pick an AI provider to power your chats. You can change this later in Settings.</p>
-
-    <div class="provider-options" id="setupProviderOptions">
-      <label class="provider-option">
-        <input type="radio" name="setupProvider" value="pollinations" checked>
-        <span class="provider-option-body">
-          <span class="provider-option-title">Pollinations <span class="badge">Free, no key needed</span></span>
-          <span class="provider-option-text">Start chatting right away. Free plan: one reply at a time, at least 45 seconds between replies, up to 100 replies a day (resets 00:00 UTC). Replies up to 1,500 tokens. Best effort, no uptime guarantee.</span>
-        </span>
-      </label>
-      <label class="provider-option">
-        <input type="radio" name="setupProvider" value="gemini">
-        <span class="provider-option-body">
-          <span class="provider-option-title">Google Gemini <span class="badge">Your own free key</span></span>
-          <span class="provider-option-text">Paste your free Gemini API key. Free-tier limits are set per model and project — Flash models are typically a few hundred requests a day.</span>
-          <a class="key-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free key in Google AI Studio</a>
-        </span>
-      </label>
-      <label class="provider-option">
-        <input type="radio" name="setupProvider" value="groq">
-        <span class="provider-option-body">
-          <span class="provider-option-title">Groq <span class="badge">Your own free key</span></span>
-          <span class="provider-option-text">Paste your free Groq API key. Very fast replies. Free plan: 30 requests a minute, 1,000 a day.</span>
-          <a class="key-link" href="https://console.groq.com" target="_blank" rel="noopener">Get a free key in the Groq console</a>
-        </span>
-      </label>
-    </div>
-    <p class="setup-intro">No free provider is truly unlimited. If one hits its limit, this app automatically tries the next one — so adding your free Gemini or Groq key is what makes heavy use possible.</p>
-
-    <label class="field" id="setupKeyField" hidden>
-      <span>API key</span>
-      <input id="setupApiKey" type="password" autocomplete="off" placeholder="Paste your API key here">
-    </label>
-    <p class="setup-privacy">Your key is stored only in this browser and is sent only to the provider you selected. Nothing is uploaded anywhere else.</p>
-    <p class="setup-error" id="setupError" hidden></p>
+    <h1>Welcome to infoAI</h1>
+    <p class="setup-intro">Your AI assistant. Ask anything — chat, code, web search, images.</p>
+    <p class="setup-intro">Instant replies. If infoAI is busy, your message waits briefly and sends automatically.</p>
+    <p class="setup-privacy">Your chats stay in this browser. Nothing is uploaded anywhere except the message you send.</p>
     <button id="setupStartBtn" class="btn-primary setup-start" type="button">Start chatting</button>
+    <p class="setup-credit">Developed by ZINX</p>
   </div>
 </div>
 
 <div class="settings-modal" id="settingsModal" hidden>
   <div class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <h2 id="settingsTitle">Settings</h2>
-    <label class="field">
-      <span>Provider</span>
-      <select id="settingProvider">
-        <option value="pollinations">Pollinations (free, no key)</option>
-        <option value="gemini">Google Gemini (your own free key)</option>
-        <option value="groq">Groq (your own free key)</option>
-      </select>
-    </label>
-    <p class="settings-note" id="providerLimitsNote"></p>
-    <label class="field">
-      <span>Base URL</span>
-      <input id="settingBaseUrl" type="text" autocomplete="off" spellcheck="false">
-    </label>
-    <label class="field" id="settingApiKeyField">
-      <span>API key</span>
-      <input id="settingApiKey" type="password" autocomplete="off" placeholder="Paste your API key here">
-      <small id="settingApiKeyHint">Stored only in this browser. Sent as a Bearer token, only to the provider above.</small>
-      <a class="key-link" id="settingKeyLink" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free key</a>
-    </label>
-    <label class="field">
-      <span>Model</span>
-      <input id="settingModel" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. openai-fast">
-    </label>
-    <label class="field">
-      <span>Tavily API key (optional, for web search)</span>
-      <input id="settingTavilyKey" type="password" autocomplete="off" placeholder="Leave empty for free keyless search">
-      <small>Web search works without a key (rate-limited). A free Tavily key gives 1,000 credits a month. Get one at <a class="key-link" href="https://tavily.com" target="_blank" rel="noopener">tavily.com</a>. Stored only in this browser.</small>
-    </label>
-    <p class="settings-note">If a provider hits its limit, the app automatically tries the next available provider.</p>
+    <p class="settings-note">Replies are instant when possible. If infoAI is busy, your message waits briefly and sends automatically.</p>
     <label class="field">
       <span>System prompt</span>
       <textarea id="settingSystemPrompt" rows="3"></textarea>

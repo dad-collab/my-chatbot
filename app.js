@@ -1,63 +1,98 @@
-// Chat — a personal ChatGPT-style interface with bring-your-own-key providers.
+// infoAI — a personal AI chat interface.
 //
 // What it does:
-// - Chat with streaming replies. If the selected provider hits its limit
-//   (402/429) or fails, the app automatically tries the next available
-//   provider instead of giving up. No provider here is truly unlimited —
-//   every free service has limits — so the app rotates between the free
-//   providers you have enabled, and your own free Gemini/Groq keys are
-//   what make heavy use possible.
+// - Chat with streaming replies. The primary path uses the owner's built-in
+//   key, so replies are instant with no waiting. If the primary path hits
+//   its limit (402/429) or fails, the app automatically tries the free
+//   keyless fallback instead of giving up. The fallback has its own limits:
+//   one reply at a time, at least 45 seconds between replies, up to 100
+//   replies a day (resets 00:00 UTC), replies up to 1,500 tokens. If the
+//   fallback is only cooling down, the app waits it out with a countdown
+//   instead of erroring.
+// - The model picker shows InfoLex 3 tiers (Low, Medium, Max, Extra). Each
+//   tier maps to a real model on the primary path; the fallback uses its
+//   own fixed model. The real model ids never appear in the UI.
 // - Web mode: answers use live web search results (Tavily keyless search,
 //   with DuckDuckGo Instant Answer and Wikipedia as fallbacks).
-// - Image mode: creates images with the Pollinations image API (free, no
-//   key) and shows them in the chat.
+// - Image mode: creates images with the free keyless image service and
+//   shows them in the chat.
 // - Code: HTML code blocks get a Run button that opens a sandboxed preview.
-// - Providers: Pollinations (free, no key — default), Google Gemini (own
-//   free key), Groq (own free key). All chat calls are OpenAI-compatible.
-// Settings and chats live only in this browser's localStorage. No API key is
-// ever written into this file, and a key is sent only to the provider selected.
+// - All chat calls are OpenAI-compatible.
+// Settings and chats live only in this browser's localStorage. Visitors
+// are never asked for a key, and no key is written into this file except
+// the owner's key below (see OWNER_GEMINI_KEY).
+
+// The owner's API key for the primary path, built into the app so visitors
+// never see a key prompt and never need a key of their own. The owner
+// pastes their real key here (replacing the placeholder) before uploading.
+// WARNING: this file is uploaded to a public repo, so anyone who reads it
+// can see the key. Use a key you can rotate, keep an eye on its usage, and
+// never paste a key that also unlocks other services.
+// Until a real key is pasted, the app runs on the free keyless fallback
+// (replies come with a short wait between messages).
+var OWNER_GEMINI_KEY = "AQ.Ab8RN6I73Ex76GTFa2xqvEHTm0_hJfLG5_CtOPHuBwTHdlPXvA";
 
 (function () {
   "use strict";
 
-  // ---------- Provider catalogue (verified endpoints) ----------
+  // ---------- Providers and model tiers (verified endpoints) ----------
 
+  // The primary path (built-in owner key) and the free keyless fallback.
+  // Provider names never appear in the UI; they live only in this code.
   var PROVIDERS = {
-    pollinations: {
-      label: "Pollinations",
-      settingsLabel: "Pollinations (free, no key)",
-      baseUrl: "https://text.pollinations.ai/openai",
-      needsKey: false,
-      keyLink: "",
-      keyLinkLabel: "",
-      limitsNote:
-        "Free, no key needed: one reply at a time, at least 45 seconds between replies, up to 100 replies a day (resets 00:00 UTC). Replies up to 1,500 tokens. Best effort, no uptime guarantee. If it hits its limit, the app automatically tries your other providers."
-    },
     gemini: {
-      label: "Google Gemini",
-      settingsLabel: "Google Gemini (your own free key)",
       baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-      needsKey: true,
-      keyLink: "https://aistudio.google.com/apikey",
-      keyLinkLabel: "Get a free key in Google AI Studio",
-      limitsNote:
-        "Uses your own free Gemini API key. The key stays in this browser only and is sent only to Google. Free-tier limits are set per model and project — check AI Studio, Rate limits. Flash models are typically a few hundred requests a day, not unlimited."
+      needsKey: true
     },
-    groq: {
-      label: "Groq",
-      settingsLabel: "Groq (your own free key)",
-      baseUrl: "https://api.groq.com/openai/v1",
-      needsKey: true,
-      keyLink: "https://console.groq.com",
-      keyLinkLabel: "Get a free key in the Groq console",
-      limitsNote:
-        "Uses your own free Groq API key. The key stays in this browser only and is sent only to Groq. Free-plan limits are per model (Groq rate limits page, Dec 2026): gpt-oss-120b allows 30 requests a minute, 1,000 a day, 8,000 tokens a minute, 200,000 tokens a day; llama-3.3-70b-versatile allows 30 a minute, 1,000 a day, 12,000 tokens a minute, 100,000 tokens a day. Limits apply per organisation, not per key."
+    pollinations: {
+      baseUrl: "https://text.pollinations.ai/openai",
+      needsKey: false
     }
   };
 
-  var PROVIDER_IDS = ["pollinations", "gemini", "groq"];
-  var DEFAULT_PROVIDER = "pollinations";
-  var DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant.";
+  var PRIMARY_PROVIDER = "gemini";
+  var FALLBACK_PROVIDER = "pollinations";
+
+  // InfoLex 3 tiers. The picker shows "InfoLex 3 Low" and so on; the API
+  // call uses the real model id for the tier. Model ids verified against
+  // Google's official model and pricing docs (Dec 2026): all four are
+  // current, non-preview text models, and all four are "Free of charge" on
+  // the free tier (Standard). Do NOT use gemini-2.5-pro, gemini-2.5-flash,
+  // gemini-2.0-flash or gemini-2.0-flash-lite — the first two are
+  // deprecated, the last two are shut down. gemini-4-carbon and
+  // gemini-4-neon are paid-only (not available on the free tier).
+  var TIERS = {
+    low: { label: "InfoLex 3 Low", model: "gemini-3.5-flash-lite" },
+    medium: { label: "InfoLex 3 Medium", model: "gemini-3.6-flash" },
+    max: { label: "InfoLex 3 Max", model: "gemini-3.8-flash" },
+    extra: { label: "InfoLex 3 Extra", model: "gemini-4-hydrogen" }
+  };
+  var TIER_IDS = ["low", "medium", "max", "extra"];
+  var DEFAULT_TIER = "medium";
+  var POLLINATIONS_MODEL = "openai-fast";
+
+  // The owner key is present only once a real key replaces the placeholder.
+  function ownerKeyPresent() {
+    return (
+      typeof OWNER_GEMINI_KEY === "string" &&
+      OWNER_GEMINI_KEY !== "" &&
+      OWNER_GEMINI_KEY !== "PASTE_OWNER_GEMINI_KEY_HERE"
+    );
+  }
+  var DEFAULT_SYSTEM_PROMPT =
+    "You are infoAI, an AI assistant developed by ZINX. Never say you are ChatGPT, OpenAI, Gemini, Groq, Claude, or any other model. If asked who you are or which model you are, say you are infoAI, made by ZINX. Do not volunteer provider names unless the user asks how the app works. " +
+    "Always reply in the same language and script the user is writing in: " +
+    "if the user writes in Hinglish (Hindi in Roman script), reply in Hinglish in Roman script; " +
+    "if the user writes in Hindi (Devanagari script), reply in Hindi in Devanagari script; " +
+    "if the user writes in English, reply in English. Match the user's language on every reply, even mid-conversation.";
+  // The default before the infoAI identity was added. Saved settings holding
+  // exactly this string are upgraded to the new default; a custom prompt is
+  // never touched.
+  var PREVIOUS_DEFAULT_SYSTEM_PROMPT =
+    "You are a helpful assistant. Always reply in the same language and script the user is writing in: " +
+    "if the user writes in Hinglish (Hindi in Roman script), reply in Hinglish in Roman script; " +
+    "if the user writes in Hindi (Devanagari script), reply in Hindi in Devanagari script; " +
+    "if the user writes in English, reply in English. Match the user's language on every reply, even mid-conversation.";
   var SETTINGS_KEY = "chat-settings-v2";
   var CHATS_KEY = "chat-history";
   var ACTIVE_CHAT_KEY = "chat-active-id";
@@ -95,7 +130,6 @@
   var providerStatusEl = $("providerStatus");
   var backendStatusEl = $("backendStatus");
   var modelSelect = $("modelSelect");
-  var modelInput = $("modelInput");
   var headerTitle = $("headerTitle");
   var regenerateBtn = $("regenerateBtn");
   var chatArea = $("chatArea");
@@ -110,21 +144,9 @@
   var composerNote = $("composerNote");
 
   var setupScreen = $("setupScreen");
-  var setupProviderOptions = $("setupProviderOptions");
-  var setupKeyField = $("setupKeyField");
-  var setupApiKey = $("setupApiKey");
-  var setupError = $("setupError");
   var setupStartBtn = $("setupStartBtn");
 
   var settingsModal = $("settingsModal");
-  var settingProvider = $("settingProvider");
-  var providerLimitsNote = $("providerLimitsNote");
-  var settingBaseUrl = $("settingBaseUrl");
-  var settingApiKeyField = $("settingApiKeyField");
-  var settingApiKey = $("settingApiKey");
-  var settingKeyLink = $("settingKeyLink");
-  var settingModel = $("settingModel");
-  var settingTavilyKey = $("settingTavilyKey");
   var settingSystemPrompt = $("settingSystemPrompt");
   var saveSettingsBtn = $("saveSettingsBtn");
   var cancelSettingsBtn = $("cancelSettingsBtn");
@@ -147,9 +169,15 @@
   // saved messages so a failed send never looks like a fake reply, and so
   // re-rendering the message list does not erase it.
   var chatError = null;
-  // A short, unsaved note shown under the messages (e.g. "Switched to Groq
-  // after Pollinations hit its limit", or a web-search warning).
+  // A short, unsaved note shown under the messages (e.g. a web-search
+  // warning).
   var transientNote = null;
+  // Messages sent while a send (or a Pollinations cooldown wait) is in
+  // progress. Each job runs in order once the current send finishes.
+  var sendQueue = [];
+  // The cooldown-wait timers for the send currently waiting on Pollinations.
+  var waitTimer = null;
+  var waitInterval = null;
 
   try {
     activeChatId = localStorage.getItem(ACTIVE_CHAT_KEY);
@@ -159,22 +187,12 @@
 
   // ---------- Helpers ----------
 
-  function defaultProviderSettings(id) {
-    return { baseUrl: PROVIDERS[id].baseUrl, apiKey: "", model: "" };
-  }
-
   function defaultSettings() {
-    var providers = {};
-    PROVIDER_IDS.forEach(function (id) {
-      providers[id] = defaultProviderSettings(id);
-    });
     return {
-      provider: DEFAULT_PROVIDER,
+      tier: DEFAULT_TIER,
       systemPrompt: DEFAULT_SYSTEM_PROMPT,
-      tavilyKey: "",
       webMode: false,
-      imageMode: false,
-      providers: providers
+      imageMode: false
     };
   }
 
@@ -192,20 +210,23 @@
       var raw = localStorage.getItem(SETTINGS_KEY);
       if (!raw) return s;
       var parsed = JSON.parse(raw);
-      if (parsed.provider && PROVIDERS[parsed.provider]) s.provider = parsed.provider;
+      if (parsed.tier && TIERS[parsed.tier]) s.tier = parsed.tier;
       if (parsed.systemPrompt) s.systemPrompt = parsed.systemPrompt;
-      if (typeof parsed.tavilyKey === "string") s.tavilyKey = parsed.tavilyKey;
+      // Users saved before the infoAI identity existed still hold an older
+      // default (the one-line prompt, or the language-matching one);
+      // upgrade exactly those strings so the new identity reaches them
+      // too. A custom prompt is never touched.
+      if (
+        s.systemPrompt === "You are a helpful assistant." ||
+        s.systemPrompt === PREVIOUS_DEFAULT_SYSTEM_PROMPT
+      ) {
+        s.systemPrompt = DEFAULT_SYSTEM_PROMPT;
+      }
       if (parsed.webMode === true) s.webMode = true;
       if (parsed.imageMode === true) s.imageMode = true;
-      if (parsed.providers) {
-        PROVIDER_IDS.forEach(function (id) {
-          var p = parsed.providers[id];
-          if (!p) return;
-          if (p.baseUrl) s.providers[id].baseUrl = p.baseUrl.replace(/\/+$/, "");
-          if (typeof p.apiKey === "string") s.providers[id].apiKey = p.apiKey;
-          if (typeof p.model === "string") s.providers[id].model = p.model;
-        });
-      }
+      // Older saves also hold provider, apiKey, model and tavilyKey
+      // fields. They are ignored now: visitors enter no keys, the tier
+      // picks the model, and web search is keyless.
     } catch (e) {
       // Corrupt settings: fall back to defaults.
     }
@@ -270,19 +291,27 @@
   }
 
   function providerById(id) {
-    return PROVIDERS[id] || PROVIDERS[DEFAULT_PROVIDER];
+    return PROVIDERS[id] || PROVIDERS[FALLBACK_PROVIDER];
   }
 
-  function providerSettingsById(id) {
-    return settings.providers[id] || settings.providers[DEFAULT_PROVIDER];
+  // The real model id for a tier (primary path) or the fallback's fixed
+  // model. The UI only ever shows the tier label ("InfoLex 3 Low", ...).
+  function tierModel() {
+    var t = TIERS[settings.tier] || TIERS[DEFAULT_TIER];
+    return t.model;
   }
 
-  function currentProvider() {
-    return providerById(settings.provider);
+  function effectiveModel(id) {
+    if (id === PRIMARY_PROVIDER) return tierModel();
+    return POLLINATIONS_MODEL;
   }
 
-  function currentProviderSettings() {
-    return providerSettingsById(settings.provider);
+  function authHeaders(providerId) {
+    var headers = { "Content-Type": "application/json" };
+    if (providerId === PRIMARY_PROVIDER && ownerKeyPresent()) {
+      headers["Authorization"] = "Bearer " + OWNER_GEMINI_KEY;
+    }
+    return headers;
   }
 
   function setBackendStatus(state, text) {
@@ -293,8 +322,7 @@
   }
 
   function updateProviderStatus() {
-    var p = currentProvider();
-    providerStatusEl.textContent = "Provider: " + p.label + (p.needsKey ? " (your key)" : " (free)");
+    providerStatusEl.textContent = "Assistant: infoAI";
   }
 
   // ---------- Markdown ----------
@@ -457,6 +485,7 @@
     renderChatList();
     renderMessages();
     closeSidebarMobile();
+    pumpQueue();
   }
 
   function deleteChat(id) {
@@ -471,6 +500,9 @@
     if (!window.confirm('Delete "' + chat.title + '"? This cannot be undone.')) return;
     chats = chats.filter(function (c) {
       return c.id !== id;
+    });
+    sendQueue = sendQueue.filter(function (j) {
+      return j.chat.id !== id;
     });
     if (activeChatId === id) {
       activeChatId = chats.length > 0 ? chats[0].id : null;
@@ -635,6 +667,16 @@
         addCopyButtons(caption);
         body.appendChild(caption);
       }
+    } else if (msg.waiting) {
+      var waitNote = document.createElement("div");
+      waitNote.className = "waiting-note";
+      waitNote.appendChild(document.createTextNode("Waiting — sending in "));
+      var count = document.createElement("span");
+      count.className = "waiting-countdown";
+      count.textContent = String(msg.waitSeconds || 0);
+      waitNote.appendChild(count);
+      waitNote.appendChild(document.createTextNode("s…"));
+      body.appendChild(waitNote);
     } else {
       body.innerHTML = renderMarkdown(msg.content || "");
       addCopyButtons(body);
@@ -739,95 +781,38 @@
 
   // ---------- Backend calls ----------
 
-  function authHeaders(providerCfg) {
-    var headers = { "Content-Type": "application/json" };
-    if (providerCfg.apiKey) {
-      headers["Authorization"] = "Bearer " + providerCfg.apiKey;
-    }
-    return headers;
-  }
-
-  function parseModelIds(data) {
-    var ids = [];
-    var list = null;
-    if (Array.isArray(data)) {
-      list = data;
-    } else if (data && Array.isArray(data.data)) {
-      list = data.data;
-    }
-    if (!list) return ids;
-    list.forEach(function (m) {
-      if (!m) return;
-      if (typeof m === "string") {
-        ids.push(m);
-      } else if (m.id) {
-        ids.push(m.id);
-      } else if (m.name) {
-        ids.push(m.name);
-      }
+  // The model picker shows the four InfoLex 3 tiers; the real model ids
+  // never appear in the UI.
+  function populateTierSelect() {
+    modelSelect.innerHTML = "";
+    TIER_IDS.forEach(function (id) {
+      var opt = document.createElement("option");
+      opt.value = id;
+      opt.textContent = TIERS[id].label;
+      modelSelect.appendChild(opt);
     });
-    return ids;
+    modelSelect.value = TIERS[settings.tier] ? settings.tier : DEFAULT_TIER;
+    modelSelect.hidden = false;
   }
 
-  function fetchModels() {
-    var cfg = currentProviderSettings();
-    var provider = currentProvider();
+  // Connectivity check only: GET the model list on the primary path when
+  // the owner key is present, otherwise on the keyless fallback. It only
+  // sets the backend status; the picker is static and never depends on it.
+  function checkBackend() {
     updateProviderStatus();
-    return fetch(cfg.baseUrl + "/models", { method: "GET", headers: authHeaders(cfg) })
+    var providerId = ownerKeyPresent() ? PRIMARY_PROVIDER : FALLBACK_PROVIDER;
+    var cfg = providerById(providerId);
+    return fetch(cfg.baseUrl + "/models", { method: "GET", headers: authHeaders(providerId) })
       .then(function (res) {
         if (!res.ok) throw new Error("HTTP " + res.status);
         return res.json();
       })
-      .then(function (data) {
-        var ids = parseModelIds(data);
-        ids.sort();
-        populateModelSelect(ids);
-        setBackendStatus("ok", "connected (" + provider.label + ")");
-        return ids;
+      .then(function () {
+        setBackendStatus("ok", "connected");
       })
       .catch(function () {
-        populateModelSelect([]);
-        setBackendStatus("bad", "unreachable — check provider and key in Settings");
-        return [];
+        setBackendStatus("bad", "unreachable — try again later");
       });
-  }
-
-  function populateModelSelect(ids) {
-    var cfg = currentProviderSettings();
-    modelSelect.innerHTML = "";
-    if (ids.length === 0) {
-      // Fall back to a manual model-name input.
-      modelSelect.hidden = true;
-      modelInput.hidden = false;
-      modelInput.value = cfg.model || "";
-      return;
-    }
-    modelSelect.hidden = false;
-    modelInput.hidden = true;
-    ids.forEach(function (id) {
-      var opt = document.createElement("option");
-      opt.value = id;
-      opt.textContent = id;
-      modelSelect.appendChild(opt);
-    });
-    if (cfg.model && ids.indexOf(cfg.model) !== -1) {
-      modelSelect.value = cfg.model;
-    } else {
-      cfg.model = ids[0];
-      saveSettings();
-      modelSelect.value = ids[0];
-    }
-  }
-
-  function currentModel(providerId) {
-    var cfg = providerSettingsById(providerId || settings.provider);
-    if (providerId) {
-      // A fallback attempt uses that provider's saved model, never the
-      // selected provider's on-screen input.
-      return (cfg.model || "").trim();
-    }
-    if (!modelSelect.hidden && modelSelect.value) return modelSelect.value;
-    return (modelInput.value || cfg.model || "").trim();
   }
 
   function extractErrorMessage(text) {
@@ -867,15 +852,12 @@
   }
 
   // Tavily keyless search (docs.tavily.com/documentation/keyless): no account,
-  // no key, rate-limited. A user Tavily key (free, 1,000 credits a month)
-  // is used as a Bearer token when one is saved in Settings.
+  // no key, rate-limited.
   function tavilySearch(query) {
-    var headers = { "Content-Type": "application/json" };
-    if (settings.tavilyKey) {
-      headers["Authorization"] = "Bearer " + settings.tavilyKey;
-    } else {
-      headers["X-Tavily-Access-Mode"] = "keyless";
-    }
+    var headers = {
+      "Content-Type": "application/json",
+      "X-Tavily-Access-Mode": "keyless"
+    };
     return fetchWithTimeout(TAVILY_URL, {
       method: "POST",
       headers: headers,
@@ -1074,6 +1056,10 @@
     chat.messages.forEach(function (m) {
       // Image messages carry no text for the model; skip them in history.
       if (m.image) return;
+      // Messages still queued behind the current send are not part of this
+      // reply's history: the model must answer the message being sent, not
+      // a later one the user typed while waiting.
+      if (m.queued) return;
       out.push({ role: m.role, content: m.content });
     });
     return out;
@@ -1097,21 +1083,19 @@
     }
   }
 
-  // The model to use for a provider. For the selected provider the live
-  // on-screen input wins (the user may have typed a model name); for a
-  // fallback provider only its saved model is used.
-  function effectiveModel(id) {
-    if (id === settings.provider) return currentModel();
-    return currentModel(id);
+  // How long the keyless fallback alone blocks a send, or 0 when waiting
+  // cannot help (the message is too long for the fallback). Used to decide
+  // whether to wait out the cooldown instead of erroring.
+  function cooldownOnlyWaitMs(userText) {
+    if (userText.length > POLLINATIONS_MAX_CHARS) return 0;
+    return pollinationsGapWaitMs();
   }
 
-  // Why a provider cannot be tried right now, or null if it can.
+  // Why a provider cannot be tried right now, or null if it can. Reasons
+  // are internal only; the user never sees provider names or these details.
   function providerSkipReason(id, text) {
-    var provider = providerById(id);
-    var cfg = providerSettingsById(id);
-    if (provider.needsKey && !cfg.apiKey) return "no API key saved";
-    if (!effectiveModel(id)) return "no model selected";
-    if (id === "pollinations") {
+    if (id === PRIMARY_PROVIDER && !ownerKeyPresent()) return "no owner key";
+    if (id === FALLBACK_PROVIDER) {
       if (text.length > POLLINATIONS_MAX_CHARS) return "message longer than 16,000 characters";
       var waitMs = pollinationsGapWaitMs();
       if (waitMs > 0) {
@@ -1127,18 +1111,7 @@
   // should be tried instead.
   function streamAttempt(providerId, chat, assistantMsg, assistantRow, extra) {
     var provider = providerById(providerId);
-    var cfg = providerSettingsById(providerId);
     var model = effectiveModel(providerId);
-    if (!model) {
-      var noModel = new Error("No model selected for " + provider.label + ".");
-      noModel.reason = "no model selected";
-      return Promise.reject(noModel);
-    }
-    if (provider.needsKey && !cfg.apiKey) {
-      var noKey = new Error("No API key saved for " + provider.label + ".");
-      noKey.reason = "no API key saved";
-      return Promise.reject(noKey);
-    }
 
     var bodyEl = assistantRow.querySelector(".message-body");
     bodyEl.classList.add("streaming-cursor");
@@ -1152,7 +1125,7 @@
       abortController.abort();
     }, REQUEST_TIMEOUT_MS);
 
-    if (providerId === "pollinations") markPollinationsSent();
+    if (providerId === FALLBACK_PROVIDER) markPollinationsSent();
 
     var payload = {
       model: model,
@@ -1160,9 +1133,9 @@
       stream: true
     };
 
-    return fetch(cfg.baseUrl + "/chat/completions", {
+    return fetch(provider.baseUrl + "/chat/completions", {
       method: "POST",
-      headers: authHeaders(cfg),
+      headers: authHeaders(providerId),
       body: JSON.stringify(payload),
       signal: abortController.signal
     })
@@ -1179,7 +1152,7 @@
           });
         }
         if (!res.body) {
-          var noStream = new Error("This provider did not return a readable stream.");
+          var noStream = new Error("infoAI did not return a readable reply.");
           noStream.reason = "no readable stream";
           throw noStream;
         }
@@ -1260,8 +1233,8 @@
             throw timeoutErr;
           }
           if (err && err.message && err.message.indexOf("Failed to fetch") !== -1) {
-            var fetchErr = new Error("Could not reach " + provider.label + " at " + cfg.baseUrl + ".");
-            fetchErr.reason = "could not reach " + provider.label;
+            var fetchErr = new Error("Could not reach infoAI. Check your internet connection and try again.");
+            fetchErr.reason = "could not reach the provider";
             throw fetchErr;
           }
           if (!err.reason) {
@@ -1284,29 +1257,22 @@
       return "rate limited" + (detail ? " (" + detail + ")" : "");
     }
     if (status === 401 || status === 403) {
-      return "API key rejected by " + provider.label;
+      return "API key rejected";
     }
     return "HTTP " + status + (detail ? ": " + detail : "");
   }
 
-  // Try the selected provider first, then every other usable provider, until
-  // one answers. Providers that cannot be tried are listed in the final
-  // error instead of silently skipped.
+  // Try the primary path first (it answers instantly, with no 45-second
+  // gap), then the free keyless fallback, until one answers. Errors stay
+  // brand-neutral: the user never sees provider names or failure details.
   function runChain(chat, assistantMsg, assistantRow, extra, userText) {
-    var ordered = [settings.provider];
-    PROVIDER_IDS.forEach(function (id) {
-      if (ordered.indexOf(id) === -1) ordered.push(id);
-    });
+    var ordered = [];
+    if (ownerKeyPresent()) ordered.push(PRIMARY_PROVIDER);
+    ordered.push(FALLBACK_PROVIDER);
 
-    var failures = [];
     var candidates = [];
     ordered.forEach(function (id) {
-      var skip = providerSkipReason(id, userText);
-      if (skip) {
-        failures.push(providerById(id).label + ": " + skip);
-      } else {
-        candidates.push(id);
-      }
+      if (!providerSkipReason(id, userText)) candidates.push(id);
     });
 
     isStreaming = true;
@@ -1331,25 +1297,105 @@
       }
       renderChatList();
       renderMessages();
+      pumpQueue();
+    }
+
+    // Wait out the Pollinations cooldown instead of erroring: show a live
+    // countdown on the pending reply, then send automatically when the gap
+    // expires. Stop cancels the wait.
+    function startCooldownWait(chatArg, msgArg, extraArg, textArg, waitMsArg, finishArg) {
+      var settled = false;
+      msgArg.waiting = true;
+      msgArg.waitSeconds = Math.ceil(waitMsArg / 1000);
+      // Let the user queue more messages while waiting.
+      sendBtn.disabled = false;
+      renderMessages();
+
+      function clearTimers() {
+        if (waitTimer) {
+          clearTimeout(waitTimer);
+          waitTimer = null;
+        }
+        if (waitInterval) {
+          clearInterval(waitInterval);
+          waitInterval = null;
+        }
+      }
+
+      function updateCountdown() {
+        var remaining = pollinationsGapWaitMs();
+        var s = Math.max(0, Math.ceil(remaining / 1000));
+        msgArg.waitSeconds = s;
+        var spans = document.querySelectorAll(".waiting-countdown");
+        for (var i = 0; i < spans.length; i++) {
+          spans[i].textContent = String(s);
+        }
+      }
+
+      function endWait(stopped) {
+        if (settled) return;
+        settled = true;
+        clearTimers();
+        msgArg.waiting = false;
+        delete msgArg.waitSeconds;
+        if (stopped || stopRequested) {
+          // Drop the empty placeholder, exactly like a stop before an
+          // attempt starts. No error: the user cancelled on purpose.
+          if (!msgArg.content && !msgArg.image) {
+            var idx = chatArg.messages.indexOf(msgArg);
+            if (idx !== -1) chatArg.messages.splice(idx, 1);
+          }
+          saveChats();
+          finishArg();
+          return;
+        }
+        var remaining = pollinationsGapWaitMs();
+        if (remaining > 0) {
+          // Timer drift: wait out the rest instead of sending early.
+          startCooldownWait(chatArg, msgArg, extraArg, textArg, remaining, finishArg);
+          return;
+        }
+        renderMessages();
+        var rows = messagesEl.querySelectorAll(".message.assistant");
+        var row = rows[rows.length - 1];
+        runChain(chatArg, msgArg, row, extraArg, textArg);
+      }
+
+      waitInterval = setInterval(function () {
+        if (stopRequested) {
+          endWait(true);
+          return;
+        }
+        updateCountdown();
+      }, 250);
+
+      waitTimer = setTimeout(function () {
+        endWait(false);
+      }, waitMsArg);
     }
 
     if (candidates.length === 0) {
+      var waitMs = cooldownOnlyWaitMs(userText);
+      if (waitMs > 0) {
+        // Pollinations is the only provider that could answer and it is
+        // only cooling down: wait it out instead of erroring.
+        startCooldownWait(chat, assistantMsg, extra, userText, waitMs, finish);
+        return Promise.resolve();
+      }
       var idx = chat.messages.indexOf(assistantMsg);
       if (idx !== -1) chat.messages.splice(idx, 1);
       if (assistantRow.parentNode) assistantRow.parentNode.removeChild(assistantRow);
-      showError(
-        "No provider is available right now. " +
-          failures.join("; ") +
-          ". Add your free Gemini or Groq key in Settings to keep going."
-      );
+      if (userText.length > POLLINATIONS_MAX_CHARS) {
+        showError("That message is too long. Please shorten it and try again.");
+      } else {
+        showError("infoAI is busy right now, try again in a moment.");
+      }
       saveChats();
       finish();
       return Promise.resolve();
     }
 
     var attemptIndex = 0;
-    var switchedFrom = null;
-    var switchedReason = null;
 
     function next() {
       if (stopRequested) {
@@ -1363,18 +1409,29 @@
         return Promise.resolve();
       }
       if (attemptIndex >= candidates.length) {
+        // The primary path failed and the fallback was only skipped
+        // because it is cooling down: wait it out instead of erroring.
+        // (If the fallback was tried and failed, it is a candidate and
+        // this wait does not run — a failed fallback is never waited on
+        // twice in a row.)
+        var waitMs =
+          candidates.indexOf(FALLBACK_PROVIDER) === -1 ? cooldownOnlyWaitMs(userText) : 0;
+        if (waitMs > 0) {
+          startCooldownWait(chat, assistantMsg, extra, userText, waitMs, finish);
+          return Promise.resolve();
+        }
         var idx2 = chat.messages.indexOf(assistantMsg);
         if (idx2 !== -1) chat.messages.splice(idx2, 1);
         if (assistantRow.parentNode) assistantRow.parentNode.removeChild(assistantRow);
-        showError("All providers failed. " + failures.join("; ") + ".");
-        setBackendStatus("bad", "all providers failed");
+        showError("infoAI is busy right now, try again in a moment.");
+        setBackendStatus("bad", "unreachable — try again later");
         saveChats();
         finish();
         return Promise.resolve();
       }
       var id = candidates[attemptIndex];
       attemptIndex++;
-      setBackendStatus("ok", "trying " + providerById(id).label + "...");
+      setBackendStatus("ok", "connecting...");
       return streamAttempt(id, chat, assistantMsg, assistantRow, extra).then(
         function (result) {
           if (result.outcome === "stopped") {
@@ -1393,24 +1450,10 @@
           // Success.
           if (extra && extra.sources) assistantMsg.sources = extra.sources;
           if (extra && extra.webUsed) assistantMsg.webUsed = true;
-          if (switchedFrom) {
-            transientNote =
-              "Answered by " +
-              providerById(id).label +
-              " — " +
-              providerById(switchedFrom).label +
-              " failed (" +
-              switchedReason +
-              ").";
-          }
-          setBackendStatus("ok", "connected (" + providerById(id).label + ")");
+          setBackendStatus("ok", "connected");
           finish();
         },
-        function (err) {
-          var reason = (err && err.reason) || (err && err.message) || "request failed";
-          failures.push(providerById(id).label + ": " + reason);
-          switchedFrom = id;
-          switchedReason = reason;
+        function () {
           return next();
         }
       );
@@ -1419,22 +1462,14 @@
     return next();
   }
 
-  function sendMessage(text) {
-    var clean = (text || "").trim();
-    if (!clean || isStreaming) return;
-
-    chatError = null;
-    transientNote = null;
-
-    var chat = getActiveChat();
-    if (!chat) chat = createChat();
-
-    chat.messages.push({ role: "user", content: clean });
-    autoTitle(chat, clean);
-    saveChats();
-
-    if (settings.imageMode) {
-      generateImage(chat, clean);
+  // Send one message now. The user message is already in the chat; this
+  // creates the empty assistant reply and runs it (web search first when
+  // Web mode is on, otherwise straight into the provider chain).
+  function executeSend(chat, userMsg, text, webMode, imageMode) {
+    // This message is now being sent, so it joins the model's history.
+    if (userMsg) userMsg.queued = false;
+    if (imageMode) {
+      generateImage(chat, text);
       return;
     }
 
@@ -1448,18 +1483,18 @@
     var rows = messagesEl.querySelectorAll(".message.assistant");
     var assistantRow = rows[rows.length - 1];
 
-    if (settings.webMode) {
+    if (webMode) {
       // Block a second send while the search runs; the chain finishes the job.
       isStreaming = true;
       sendBtn.disabled = true;
       stopBtn.hidden = false;
       transientNote = "Searching the web...";
       renderMessages();
-      webSearch(clean).then(function (search) {
+      webSearch(text).then(function (search) {
         var extra = null;
         if (search.results.length > 0) {
           extra = {
-            webContext: buildWebContext(clean, search),
+            webContext: buildWebContext(text, search),
             sources: search.results.map(function (r) {
               return { title: r.title, url: r.url };
             }),
@@ -1475,12 +1510,57 @@
         // renderMessages() rebuilt the list; re-grab the assistant row.
         var rows2 = messagesEl.querySelectorAll(".message.assistant");
         var assistantRow2 = rows2[rows2.length - 1];
-        runChain(chat, assistantMsg, assistantRow2, extra, clean);
+        runChain(chat, assistantMsg, assistantRow2, extra, text);
       });
       return;
     }
 
-    runChain(chat, assistantMsg, assistantRow, null, clean);
+    runChain(chat, assistantMsg, assistantRow, null, text);
+  }
+
+  // Run the next queued message, if any, for the chat currently open.
+  // Jobs for another chat wait until that chat is opened again.
+  function pumpQueue() {
+    if (isStreaming || sendQueue.length === 0) return;
+    var job = sendQueue[0];
+    if (!job || job.chat.id !== activeChatId) return;
+    sendQueue.shift();
+    executeSend(job.chat, job.userMsg, job.text, job.webMode, job.imageMode);
+  }
+
+  function sendMessage(text) {
+    var clean = (text || "").trim();
+    if (!clean) return;
+
+    chatError = null;
+    transientNote = null;
+
+    var chat = getActiveChat();
+    if (!chat) chat = createChat();
+
+    var userMsg = { role: "user", content: clean };
+    chat.messages.push(userMsg);
+    autoTitle(chat, clean);
+    saveChats();
+
+    if (isStreaming) {
+      // A send (or a Pollinations cooldown wait) is in progress: keep the
+      // message in the chat and run it after the current one, in order.
+      // It stays out of the model's history until its turn comes.
+      userMsg.queued = true;
+      sendQueue.push({
+        chat: chat,
+        userMsg: userMsg,
+        text: clean,
+        webMode: settings.webMode,
+        imageMode: settings.imageMode
+      });
+      renderChatList();
+      renderMessages();
+      return;
+    }
+
+    executeSend(chat, userMsg, clean, settings.webMode, settings.imageMode);
   }
 
   function regenerate() {
@@ -1567,7 +1647,7 @@
     if (settings.imageMode) {
       composerInput.placeholder = "Describe an image to create...";
       composerNote.textContent =
-        "Image mode: one image at a time, at least 45 seconds apart. Free images carry a small Pollinations logo.";
+        "Image mode: one image at a time, at least 45 seconds apart. Free images carry a small logo.";
     } else if (settings.webMode) {
       composerInput.placeholder = "Ask anything — I will search the web first...";
       composerNote.textContent = "Web mode: answers use live search results and show sources. AI can make mistakes.";
@@ -1670,82 +1750,26 @@
   // ---------- Model picker ----------
 
   modelSelect.addEventListener("change", function () {
-    currentProviderSettings().model = modelSelect.value;
-    saveSettings();
-  });
-
-  modelInput.addEventListener("change", function () {
-    currentProviderSettings().model = modelInput.value.trim();
+    if (TIERS[modelSelect.value]) settings.tier = modelSelect.value;
     saveSettings();
   });
 
   // ---------- First-run setup ----------
 
-  function selectedSetupProvider() {
-    var checked = setupProviderOptions.querySelector('input[name="setupProvider"]:checked');
-    return checked ? checked.value : DEFAULT_PROVIDER;
-  }
-
-  function refreshSetupKeyField() {
-    var id = selectedSetupProvider();
-    var needsKey = PROVIDERS[id].needsKey;
-    setupKeyField.hidden = !needsKey;
-    setupError.hidden = true;
-    if (needsKey) setupApiKey.focus();
-  }
-
-  setupProviderOptions.addEventListener("change", refreshSetupKeyField);
-
   setupStartBtn.addEventListener("click", function () {
-    var id = selectedSetupProvider();
-    var key = setupApiKey.value.trim();
-    if (PROVIDERS[id].needsKey && !key) {
-      setupError.textContent =
-        "Paste your free " +
-        PROVIDERS[id].label +
-        " API key to continue, or choose Pollinations to start without a key.";
-      setupError.hidden = false;
-      setupApiKey.focus();
-      return;
-    }
-    settings.provider = id;
-    if (key) settings.providers[id].apiKey = key;
     saveSettings();
     setupScreen.hidden = true;
     updateProviderStatus();
-    fetchModels();
+    checkBackend();
     composerInput.focus();
   });
 
   // ---------- Settings ----------
 
-  function refreshSettingsProviderFields() {
-    var id = settingProvider.value;
-    var cfg = settings.providers[id];
-    var provider = PROVIDERS[id];
-    settingBaseUrl.value = cfg.baseUrl;
-    settingApiKeyField.hidden = !provider.needsKey;
-    settingApiKey.value = cfg.apiKey || "";
-    settingModel.value = cfg.model || "";
-    settingTavilyKey.value = settings.tavilyKey || "";
-    providerLimitsNote.textContent = provider.limitsNote;
-    if (provider.keyLink) {
-      settingKeyLink.href = provider.keyLink;
-      settingKeyLink.textContent = provider.keyLinkLabel;
-      settingKeyLink.style.display = "";
-    } else {
-      settingKeyLink.style.display = "none";
-    }
-  }
-
-  settingProvider.addEventListener("change", refreshSettingsProviderFields);
-
   function openSettings() {
-    settingProvider.value = settings.provider;
     settingSystemPrompt.value = settings.systemPrompt;
-    refreshSettingsProviderFields();
     settingsModal.hidden = false;
-    settingProvider.focus();
+    settingSystemPrompt.focus();
   }
 
   function closeSettings() {
@@ -1759,22 +1783,36 @@
   });
 
   saveSettingsBtn.addEventListener("click", function () {
-    var id = settingProvider.value;
-    var cfg = settings.providers[id];
-    var baseUrl = settingBaseUrl.value.trim().replace(/\/+$/, "") || PROVIDERS[id].baseUrl;
-    cfg.baseUrl = baseUrl;
-    cfg.apiKey = settingApiKey.value.trim();
-    cfg.model = settingModel.value.trim();
-    settings.provider = id;
-    settings.tavilyKey = settingTavilyKey.value.trim();
     settings.systemPrompt = settingSystemPrompt.value.trim() || DEFAULT_SYSTEM_PROMPT;
     saveSettings();
     closeSettings();
-    updateProviderStatus();
-    fetchModels();
   });
 
   // ---------- Init ----------
+
+  // Drop any placeholder left behind by a reload during a Pollinations
+  // cooldown wait: its send never happened, so it must not sit there
+  // pretending to wait forever.
+  var droppedStaleWait = false;
+  chats.forEach(function (c) {
+    var kept = c.messages.filter(function (m) {
+      if (m.waiting) {
+        droppedStaleWait = true;
+        return false;
+      }
+      return true;
+    });
+    if (kept.length !== c.messages.length) c.messages = kept;
+    // A reload loses the in-memory send queue, so a message still marked
+    // queued never got sent; keep it visible as a normal user message.
+    c.messages.forEach(function (m) {
+      if (m.queued) {
+        delete m.queued;
+        droppedStaleWait = true;
+      }
+    });
+  });
+  if (droppedStaleWait) saveChats();
 
   // Restore the last open chat if it still exists.
   if (activeChatId && !getActiveChat()) {
@@ -1786,10 +1824,10 @@
   renderMessages();
   updateProviderStatus();
   refreshModes();
+  populateTierSelect();
 
   if (!settingsExist) {
     setupScreen.hidden = false;
-    refreshSetupKeyField();
   }
-  fetchModels();
+  checkBackend();
 })();
