@@ -196,6 +196,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   var backupBtn = $("backupBtn");
   var restoreBtn = $("restoreBtn");
   var restoreInput = $("restoreInput");
+  var settingsDetails = $("settingsDetails");
   var promptsBtn = $("promptsBtn");
   var promptsModal = $("promptsModal");
   var promptsCloseBtn = $("promptsCloseBtn");
@@ -1055,6 +1056,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     wrap.appendChild(status);
     var img = document.createElement("img");
     img.className = "generated-image";
+    img.crossOrigin = "anonymous";
     img.alt = msg.imagePrompt || "Generated image";
     img.hidden = true;
     var loaded = false;
@@ -1096,6 +1098,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       msg.image = img.src;
       openLink.href = img.src;
       downloadLink.href = img.src;
+      brandImage(img, msg, openLink, downloadLink);
     });
     img.addEventListener("error", function () {
       if (loaded) return;
@@ -1140,6 +1143,52 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     links.appendChild(downloadLink);
     wrap.appendChild(links);
     return wrap;
+  }
+
+
+  // Stamp the InfoAI name on generated images, covering the free
+  // service's own logo in the corner. Runs on a canvas in the browser;
+  // if anything fails, the plain image stays as it is.
+  function brandImage(img, msg, openLink, downloadLink) {
+    try {
+      var w = img.naturalWidth;
+      var h = img.naturalHeight;
+      if (!w || !h) return;
+      var canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      var ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, w, h);
+      var stripH = Math.max(34, Math.round(h * 0.07));
+      var grad = ctx.createLinearGradient(0, h - stripH * 1.6, 0, h);
+      grad.addColorStop(0, "rgba(6, 9, 19, 0)");
+      grad.addColorStop(0.55, "rgba(6, 9, 19, 0.72)");
+      grad.addColorStop(1, "rgba(6, 9, 19, 0.92)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, h - stripH * 1.6, w, stripH * 1.6);
+      var fontSize = Math.max(17, Math.round(stripH * 0.52));
+      ctx.textBaseline = "middle";
+      ctx.font = "700 " + fontSize + "px Sora, Inter, sans-serif";
+      var nameGrad = ctx.createLinearGradient(0, 0, fontSize * 5, 0);
+      nameGrad.addColorStop(0, "#2dd4bf");
+      nameGrad.addColorStop(0.6, "#38bdf8");
+      nameGrad.addColorStop(1, "#c084fc");
+      ctx.fillStyle = nameGrad;
+      ctx.fillText("InfoAI", Math.round(w * 0.035), h - stripH / 2);
+      ctx.font = "500 " + Math.round(fontSize * 0.72) + "px Inter, sans-serif";
+      ctx.fillStyle = "rgba(232, 234, 239, 0.85)";
+      var credit = "Developed by ZINX";
+      var creditW = ctx.measureText(credit).width;
+      ctx.fillText(credit, w - creditW - Math.round(w * 0.035), h - stripH / 2);
+      var dataUrl = canvas.toDataURL("image/jpeg", 0.92);
+      img.src = dataUrl;
+      openLink.href = dataUrl;
+      downloadLink.href = dataUrl;
+      // Keep the remote URL in saved chats (a data URL would fill the
+      // browser storage); branding is reapplied on every view.
+    } catch (e) {
+      // Canvas blocked (cross-origin): keep the unbranded image.
+    }
   }
 
   function buildSourcesElement(sources) {
@@ -1463,7 +1512,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
           {
             role: "system",
             content:
-              "You write prompts for an image generator. Rewrite the user's request as one detailed English image prompt. Keep every subject, colour, place, style and detail they asked for exactly; add lighting, composition and quality details only where they did not specify. If they asked for text in the image, quote it exactly. Reply with the prompt only, no explanation, under 120 words."
+              "You write prompts for an image generator. Rewrite the user's request as one detailed English image prompt that produces EXACTLY what they asked for. Rules: keep every subject, colour, place, style and detail exactly as asked; colours must be bright, clear and unmistakable (a red car must be vivid bright red, never dark or maroon); weather and time of day must be clearly visible in the scene (rain means visible falling rain and wet reflective ground; night means a dark sky with lights on); the main subject is large, centred and in sharp focus. Add lighting, composition and quality details only where the user did not specify. If they asked for text in the image, quote it exactly. Reply with the prompt only, no explanation, under 120 words."
           },
           { role: "user", content: prompt }
         ]
@@ -2586,11 +2635,43 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     }
   });
 
+  function renderSettingsDetails() {
+    if (!settingsDetails) return;
+    var tier = TIERS[settings.tier] || TIERS[DEFAULT_TIER];
+    var backend = (backendStatusEl.textContent || "").replace(/^Backend:\s*/, "");
+    var rows = [
+      ["App", "InfoAI"],
+      ["Developed by", "ZINX"],
+      ["Model", tier.label],
+      ["Backend", backend || "not checked yet"],
+      ["Your name", settings.userName || "not set"],
+      ["Memory", settings.memoryOn ? "On (" + loadMemories().length + " saved)" : "Off"],
+      ["Saved chats", String(chats.length)],
+      ["Personality", settings.personality],
+      ["Theme", settings.theme === "light" ? "Light" : "Dark"]
+    ];
+    settingsDetails.innerHTML = "";
+    rows.forEach(function (row) {
+      var div = document.createElement("div");
+      div.className = "detail-row";
+      var label = document.createElement("span");
+      label.className = "detail-label";
+      label.textContent = row[0];
+      var value = document.createElement("span");
+      value.className = "detail-value";
+      value.textContent = row[1];
+      div.appendChild(label);
+      div.appendChild(value);
+      settingsDetails.appendChild(div);
+    });
+  }
+
   function openSettings() {
     settingSystemPrompt.value = settings.systemPrompt;
     settingUserName.value = settings.userName || "";
     memoryToggle.checked = settings.memoryOn !== false;
     renderMemoryList();
+    renderSettingsDetails();
     settingsModal.hidden = false;
   }
 

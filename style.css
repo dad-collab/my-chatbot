@@ -1804,3 +1804,45 @@ select {
 [data-theme="light"] .code-block .code-output {
   background: #0d1117;
 }
+
+/* ---------- Settings details + pinned app frame ---------- */
+
+.settings-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.detail-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 14px;
+  font-size: 14px;
+}
+
+.detail-row + .detail-row {
+  border-top: 1px solid var(--border);
+}
+
+.detail-row .detail-label {
+  color: var(--text-dim);
+}
+
+.detail-row .detail-value {
+  font-weight: 600;
+  text-align: right;
+  word-break: break-word;
+}
+
+/* Pin the app to the visible screen so the composer never floats up
+   with empty space under it on mobile browsers. */
+.app {
+  position: fixed;
+  inset: 0;
+  height: auto;
+}
