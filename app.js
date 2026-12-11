@@ -1,4 +1,4 @@
-// infoAI — a personal AI chat interface.
+// InfoAI — a personal AI chat interface.
 //
 // What it does:
 // - Chat with streaming replies. The primary path goes through the owner's
@@ -17,6 +17,10 @@
 // - Image mode: creates images with the free keyless image service and
 //   shows them in the chat.
 // - Code: HTML code blocks get a Run button that opens a sandboxed preview.
+// - Voice input and spoken replies, photo and file attachments (the model
+//   reads them), copy/listen/like/dislike on every reply, message edit,
+//   personality modes, a prompt library, incognito chats, chat export,
+//   light/dark themes, and install-as-app (PWA) support.
 // - All chat calls are OpenAI-compatible.
 // Settings and chats live only in this browser's localStorage. Visitors
 // are never asked for a key, and no key is written into this file. The
@@ -86,12 +90,12 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     );
   }
   var DEFAULT_SYSTEM_PROMPT =
-    "You are infoAI, an AI assistant developed by ZINX. Never say you are ChatGPT, OpenAI, Gemini, Groq, Claude, or any other model. If asked who you are or which model you are, say you are infoAI, made by ZINX. Do not volunteer provider names unless the user asks how the app works. " +
+    "You are InfoAI, an AI assistant developed by ZINX. Never say you are ChatGPT, OpenAI, Gemini, Groq, Claude, or any other model. If asked who you are or which model you are, say you are InfoAI, made by ZINX. Do not volunteer provider names unless the user asks how the app works. " +
     "Always reply in the same language and script the user is writing in: " +
     "if the user writes in Hinglish (Hindi in Roman script), reply in Hinglish in Roman script; " +
     "if the user writes in Hindi (Devanagari script), reply in Hindi in Devanagari script; " +
     "if the user writes in English, reply in English. Match the user's language on every reply, even mid-conversation.";
-  // The default before the infoAI identity was added. Saved settings holding
+  // The default before the InfoAI identity was added. Saved settings holding
   // exactly this string are upgraded to the new default; a custom prompt is
   // never touched.
   var PREVIOUS_DEFAULT_SYSTEM_PROMPT =
@@ -107,6 +111,18 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   var POLLINATIONS_MIN_GAP_MS = 45000;
   var POLLINATIONS_MAX_CHARS = 16000;
   var REQUEST_TIMEOUT_MS = 120000;
+
+  // Personality modes: extra instructions appended to the system prompt.
+  // The identity and language rules always stay in force.
+  var PERSONALITIES = {
+    default: "",
+    teacher:
+      "Teach like a patient teacher: explain step by step in simple words, give a small example, and end by checking understanding with one short question.",
+    coder:
+      "Answer like a senior software engineer: give clean, working code first, then a short explanation of how it works and any pitfalls.",
+    dost:
+      "Talk like a close friend (dost): warm, casual and fun, with light humour. Keep answers helpful and to the point."
+  };
   var SEARCH_TIMEOUT_MS = 30000;
 
   // ---------- Web search (verified keyless endpoints) ----------
@@ -157,6 +173,20 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   var saveSettingsBtn = $("saveSettingsBtn");
   var cancelSettingsBtn = $("cancelSettingsBtn");
 
+  var themeBtn = $("themeBtn");
+  var incognitoBtn = $("incognitoBtn");
+  var incognitoBadge = $("incognitoBadge");
+  var exportBtn = $("exportBtn");
+  var promptsBtn = $("promptsBtn");
+  var promptsModal = $("promptsModal");
+  var promptsCloseBtn = $("promptsCloseBtn");
+  var promptGrid = $("promptGrid");
+  var attachBtn = $("attachBtn");
+  var micBtn = $("micBtn");
+  var fileInput = $("fileInput");
+  var attachmentPreview = $("attachmentPreview");
+  var personalitySelect = $("personalitySelect");
+
   var previewModal = $("previewModal");
   var previewTitle = $("previewTitle");
   var previewFrame = $("previewFrame");
@@ -184,6 +214,11 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   // The cooldown-wait timers for the send currently waiting on Pollinations.
   var waitTimer = null;
   var waitInterval = null;
+  // Incognito chat lives only in memory: never saved, never listed.
+  var incognitoChat = null;
+  var chatBeforeIncognito = null;
+  // Photo/file waiting to go with the next message.
+  var pendingAttachment = null;
 
   try {
     activeChatId = localStorage.getItem(ACTIVE_CHAT_KEY);
@@ -198,7 +233,9 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       tier: DEFAULT_TIER,
       systemPrompt: DEFAULT_SYSTEM_PROMPT,
       webMode: false,
-      imageMode: false
+      imageMode: false,
+      theme: "dark",
+      personality: "default"
     };
   }
 
@@ -218,7 +255,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       var parsed = JSON.parse(raw);
       if (parsed.tier && TIERS[parsed.tier]) s.tier = parsed.tier;
       if (parsed.systemPrompt) s.systemPrompt = parsed.systemPrompt;
-      // Users saved before the infoAI identity existed still hold an older
+      // Users saved before the InfoAI identity existed still hold an older
       // default (the one-line prompt, or the language-matching one);
       // upgrade exactly those strings so the new identity reaches them
       // too. A custom prompt is never touched.
@@ -230,6 +267,8 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       }
       if (parsed.webMode === true) s.webMode = true;
       if (parsed.imageMode === true) s.imageMode = true;
+      if (parsed.theme === "light" || parsed.theme === "dark") s.theme = parsed.theme;
+      if (PERSONALITIES[parsed.personality]) s.personality = parsed.personality;
       // Older saves also hold provider, apiKey, model and tavilyKey
       // fields. They are ignored now: visitors enter no keys, the tier
       // picks the model, and web search is keyless.
@@ -263,12 +302,31 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     try {
       localStorage.setItem(CHATS_KEY, JSON.stringify(chats));
     } catch (e) {
-      // Storage may be unavailable; the app still works for this session.
+      // Storage full (attached photos are the only large data): drop the
+      // oldest attached photos and try once more. The chat text stays.
+      var stripped = false;
+      for (var i = chats.length - 1; i >= 0 && !stripped; i--) {
+        var msgs = chats[i].messages;
+        for (var j = 0; j < msgs.length; j++) {
+          if (msgs[j].attachment && msgs[j].attachment.dataUrl) {
+            delete msgs[j].attachment.dataUrl;
+            stripped = true;
+          }
+        }
+      }
+      if (stripped) {
+        try {
+          localStorage.setItem(CHATS_KEY, JSON.stringify(chats));
+        } catch (e2) {
+          // Storage may be unavailable; the app still works this session.
+        }
+      }
     }
   }
 
   function saveActiveChatId() {
     try {
+      if (isIncognito()) return;
       if (activeChatId) {
         localStorage.setItem(ACTIVE_CHAT_KEY, activeChatId);
       } else {
@@ -325,7 +383,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   }
 
   function updateProviderStatus() {
-    providerStatusEl.textContent = "Assistant: infoAI";
+    providerStatusEl.textContent = "Assistant: InfoAI";
   }
 
   // ---------- Markdown ----------
@@ -456,13 +514,19 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   // ---------- Chats ----------
 
   function getActiveChat() {
+    if (incognitoChat && activeChatId === incognitoChat.id) return incognitoChat;
     for (var i = 0; i < chats.length; i++) {
       if (chats[i].id === activeChatId) return chats[i];
     }
     return null;
   }
 
+  function isIncognito() {
+    return !!(incognitoChat && activeChatId === incognitoChat.id);
+  }
+
   function createChat() {
+    exitIncognito(false);
     var chat = {
       id: makeId(),
       title: "New chat",
@@ -481,6 +545,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   }
 
   function openChat(id) {
+    exitIncognito(false);
     activeChatId = id;
     chatError = null;
     transientNote = null;
@@ -613,6 +678,9 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   function renderMessages() {
     var chat = getActiveChat();
     messagesEl.innerHTML = "";
+    incognitoBadge.hidden = !isIncognito();
+    incognitoBtn.classList.toggle("active", isIncognito());
+    incognitoBtn.setAttribute("aria-pressed", isIncognito() ? "true" : "false");
 
     if (!chat || chat.messages.length === 0) {
       if (chatError) {
@@ -632,9 +700,9 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     headerTitle.textContent = chat.title;
 
     var hasAssistantReply = false;
-    chat.messages.forEach(function (msg) {
+    chat.messages.forEach(function (msg, index) {
       if (msg.role === "assistant") hasAssistantReply = true;
-      messagesEl.appendChild(buildMessageElement(msg));
+      messagesEl.appendChild(buildMessageElement(msg, index));
     });
     if (transientNote) {
       var note = document.createElement("div");
@@ -649,7 +717,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     scrollToBottom();
   }
 
-  function buildMessageElement(msg) {
+  function buildMessageElement(msg, index) {
     var row = document.createElement("div");
     row.className = "message " + msg.role;
 
@@ -661,7 +729,21 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     var body = document.createElement("div");
     body.className = "message-body";
     if (msg.role === "user") {
-      body.textContent = msg.content;
+      if (msg.attachment && msg.attachment.kind === "image" && msg.attachment.dataUrl) {
+        var attImg = document.createElement("img");
+        attImg.className = "attached-image";
+        attImg.src = msg.attachment.dataUrl;
+        attImg.alt = msg.attachment.name || "Attached photo";
+        body.appendChild(attImg);
+      } else if (msg.attachment && msg.attachment.kind === "file") {
+        var attFile = document.createElement("span");
+        attFile.className = "attached-file";
+        attFile.textContent = msg.attachment.name || "Attached file";
+        body.appendChild(attFile);
+        body.appendChild(document.createElement("br"));
+      }
+      body.appendChild(document.createTextNode(msg.content));
+      if (!msg.queued) body.appendChild(buildUserActions(msg, index));
     } else if (msg.image) {
       body.appendChild(buildImageElement(msg));
       if (msg.content) {
@@ -687,8 +769,116 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     if (msg.role === "assistant" && msg.sources && msg.sources.length > 0) {
       body.appendChild(buildSourcesElement(msg.sources));
     }
+    if (msg.role === "assistant" && msg.content && !msg.waiting) {
+      body.appendChild(buildAssistantActions(msg));
+    }
     row.appendChild(body);
     return row;
+  }
+
+  var ACTION_ICONS = {
+    copy: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+    check: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+    listen: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>',
+    like: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12H4a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1h3zm0 0 4.2-7.2c1.5 0 2.8 1.2 2.8 2.7L13.4 10H20a2 2 0 0 1 2 2.4l-1.2 7.2A2 2 0 0 1 18.8 21H7"/></svg>',
+    dislike: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3zm0 0-4.2 7.2c-1.5 0-2.8-1.2-2.8-2.7l.6-4.5H4a2 2 0 0 1-2-2.4l1.2-7.2A2 2 0 0 1 5.2 3H17"/></svg>',
+    edit: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></svg>'
+  };
+
+  function actionButton(icon, title, onClick) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "action-btn";
+    btn.title = title;
+    btn.setAttribute("aria-label", title);
+    btn.innerHTML = ACTION_ICONS[icon];
+    btn.addEventListener("click", onClick);
+    return btn;
+  }
+
+  function copyText(text, btn) {
+    var done = function () {
+      if (!btn) return;
+      btn.innerHTML = ACTION_ICONS.check;
+      setTimeout(function () {
+        btn.innerHTML = ACTION_ICONS.copy;
+      }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, done);
+    } else {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+      } catch (e) {
+        // Clipboard unavailable; nothing else to do.
+      }
+      document.body.removeChild(ta);
+      done();
+    }
+  }
+
+  // Copy / listen / like / dislike under every finished reply.
+  function buildAssistantActions(msg) {
+    var bar = document.createElement("div");
+    bar.className = "message-actions";
+    bar.appendChild(
+      actionButton("copy", "Copy reply", function () {
+        copyText(msg.content, this);
+      })
+    );
+    if ("speechSynthesis" in window) {
+      var listenBtn = actionButton("listen", "Listen to reply", function () {
+        toggleSpeak(msg.content, listenBtn);
+      });
+      bar.appendChild(listenBtn);
+    }
+    var likeBtn = actionButton("like", "Good reply", function () {
+      msg.feedback = msg.feedback === "like" ? null : "like";
+      saveChats();
+      renderMessages();
+    });
+    if (msg.feedback === "like") likeBtn.classList.add("on");
+    bar.appendChild(likeBtn);
+    var dislikeBtn = actionButton("dislike", "Bad reply", function () {
+      msg.feedback = msg.feedback === "dislike" ? null : "dislike";
+      saveChats();
+      renderMessages();
+    });
+    if (msg.feedback === "dislike") dislikeBtn.classList.add("on");
+    bar.appendChild(dislikeBtn);
+    return bar;
+  }
+
+  // Edit a sent message: everything after it is dropped and the edited
+  // message is sent again for a fresh reply.
+  function buildUserActions(msg, index) {
+    var bar = document.createElement("div");
+    bar.className = "message-actions";
+    bar.appendChild(
+      actionButton("edit", "Edit message", function () {
+        if (isStreaming) return;
+        var chat = getActiveChat();
+        if (!chat) return;
+        var next = window.prompt("Edit your message", msg.content);
+        if (next === null) return;
+        next = next.trim();
+        if (!next) return;
+        chat.messages = chat.messages.slice(0, index);
+        chatError = null;
+        transientNote = null;
+        var edited = { role: "user", content: next };
+        if (msg.attachment) edited.attachment = msg.attachment;
+        chat.messages.push(edited);
+        saveChats();
+        renderChatList();
+        executeSend(chat, edited, next, settings.webMode, settings.imageMode);
+      })
+    );
+    return bar;
   }
 
   function buildImageElement(msg) {
@@ -1045,11 +1235,15 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
 
   // ---------- Chat streaming with automatic provider fallback ----------
 
-  function buildApiMessages(chat, extra) {
+  function buildApiMessages(chat, extra, providerId) {
     var out = [];
     var system = settings.systemPrompt && settings.systemPrompt.trim()
       ? settings.systemPrompt.trim()
       : "";
+    var personality = PERSONALITIES[settings.personality] || "";
+    if (personality) {
+      system = (system ? system + "\n\n" : "") + personality;
+    }
     if (extra && extra.webContext) {
       system = (system ? system + "\n\n" : "") + extra.webContext;
     }
@@ -1057,12 +1251,40 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       out.push({ role: "system", content: system });
     }
     chat.messages.forEach(function (m) {
-      // Image messages carry no text for the model; skip them in history.
+      // Generated-image messages carry no text for the model; skip them.
       if (m.image) return;
       // Messages still queued behind the current send are not part of this
       // reply's history: the model must answer the message being sent, not
       // a later one the user typed while waiting.
       if (m.queued) return;
+      // Never send the empty reply placeholder: some providers reject a
+      // history that ends with an assistant turn.
+      if (m.role === "assistant" && !(m.content || "").trim()) return;
+      if (m.role === "user" && m.attachment && m.attachment.kind === "image" && m.attachment.dataUrl) {
+        if (providerId === FALLBACK_PROVIDER) {
+          // The free fallback cannot see photos; keep the text only.
+          out.push({ role: "user", content: (m.content || "") + "\n[The user attached a photo.]" });
+        } else {
+          out.push({
+            role: "user",
+            content: [
+              { type: "text", text: m.content || "Describe this image." },
+              { type: "image_url", image_url: { url: m.attachment.dataUrl } }
+            ]
+          });
+        }
+        return;
+      }
+      if (m.role === "user" && m.attachment && m.attachment.kind === "file" && m.attachment.text) {
+        out.push({
+          role: "user",
+          content:
+            (m.content || "Summarize this file.") +
+            "\n\n[Attached file: " + (m.attachment.name || "file") + "]\n" +
+            m.attachment.text
+        });
+        return;
+      }
       out.push({ role: m.role, content: m.content });
     });
     return out;
@@ -1132,7 +1354,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
 
     var payload = {
       model: model,
-      messages: buildApiMessages(chat, extra),
+      messages: buildApiMessages(chat, extra, providerId),
       stream: true
     };
 
@@ -1155,7 +1377,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
           });
         }
         if (!res.body) {
-          var noStream = new Error("infoAI did not return a readable reply.");
+          var noStream = new Error("InfoAI did not return a readable reply.");
           noStream.reason = "no readable stream";
           throw noStream;
         }
@@ -1236,7 +1458,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
             throw timeoutErr;
           }
           if (err && err.message && err.message.indexOf("Failed to fetch") !== -1) {
-            var fetchErr = new Error("Could not reach infoAI. Check your internet connection and try again.");
+            var fetchErr = new Error("Could not reach InfoAI. Check your internet connection and try again.");
             fetchErr.reason = "could not reach the provider";
             throw fetchErr;
           }
@@ -1391,7 +1613,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       if (userText.length > POLLINATIONS_MAX_CHARS) {
         showError("That message is too long. Please shorten it and try again.");
       } else {
-        showError("infoAI is busy right now, try again in a moment.");
+        showError("InfoAI is busy right now, try again in a moment.");
       }
       saveChats();
       finish();
@@ -1426,7 +1648,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
         var idx2 = chat.messages.indexOf(assistantMsg);
         if (idx2 !== -1) chat.messages.splice(idx2, 1);
         if (assistantRow.parentNode) assistantRow.parentNode.removeChild(assistantRow);
-        showError("infoAI is busy right now, try again in a moment.");
+        showError("InfoAI is busy right now, try again in a moment.");
         setBackendStatus("bad", "unreachable — try again later");
         saveChats();
         finish();
@@ -1533,7 +1755,13 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
 
   function sendMessage(text) {
     var clean = (text || "").trim();
-    if (!clean) return;
+    if (!clean && !pendingAttachment) return;
+    if (!clean && pendingAttachment) {
+      clean =
+        pendingAttachment.kind === "image"
+          ? "Describe this image."
+          : "Summarize this file.";
+    }
 
     chatError = null;
     transientNote = null;
@@ -1542,6 +1770,11 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     if (!chat) chat = createChat();
 
     var userMsg = { role: "user", content: clean };
+    if (pendingAttachment) {
+      userMsg.attachment = pendingAttachment;
+      pendingAttachment = null;
+      renderAttachmentPreview();
+    }
     chat.messages.push(userMsg);
     autoTitle(chat, clean);
     saveChats();
@@ -1791,6 +2024,415 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     closeSettings();
   });
 
+  // ---------- Theme (light / dark) ----------
+
+  function applyTheme() {
+    if (settings.theme === "light") {
+      document.documentElement.setAttribute("data-theme", "light");
+    } else {
+      document.documentElement.removeAttribute("data-theme");
+    }
+  }
+
+  themeBtn.addEventListener("click", function () {
+    settings.theme = settings.theme === "light" ? "dark" : "light";
+    saveSettings();
+    applyTheme();
+  });
+
+  // ---------- Personality ----------
+
+  personalitySelect.addEventListener("change", function () {
+    if (PERSONALITIES[personalitySelect.value] !== undefined) {
+      settings.personality = personalitySelect.value;
+      saveSettings();
+    }
+  });
+
+  // ---------- Incognito chat ----------
+
+  function enterIncognito() {
+    chatBeforeIncognito = activeChatId;
+    incognitoChat = {
+      id: "incognito-" + Date.now().toString(36),
+      title: "Incognito chat",
+      createdAt: Date.now(),
+      messages: []
+    };
+    activeChatId = incognitoChat.id;
+    chatError = null;
+    transientNote = null;
+    renderChatList();
+    renderMessages();
+    closeSidebarMobile();
+    composerInput.focus();
+  }
+
+  // Leaves incognito and throws the chat away. When restore is true the
+  // chat that was open before incognito comes back.
+  function exitIncognito(restore) {
+    if (!incognitoChat) return;
+    var wasActive = activeChatId === incognitoChat.id;
+    incognitoChat = null;
+    if (wasActive && restore) {
+      activeChatId = chatBeforeIncognito;
+      if (activeChatId && !getActiveChat()) {
+        activeChatId = chats.length > 0 ? chats[0].id : null;
+      }
+      chatError = null;
+      transientNote = null;
+      renderChatList();
+      renderMessages();
+    }
+    chatBeforeIncognito = null;
+  }
+
+  incognitoBtn.addEventListener("click", function () {
+    if (isIncognito()) {
+      exitIncognito(true);
+    } else {
+      enterIncognito();
+    }
+  });
+
+  // ---------- Export / share chat ----------
+
+  function chatAsText(chat) {
+    var lines = ["InfoAI chat — " + chat.title, ""];
+    chat.messages.forEach(function (m) {
+      if (m.waiting) return;
+      if (m.role === "user") {
+        lines.push("You: " + (m.content || ""));
+        if (m.attachment) {
+          lines.push("[Attached: " + (m.attachment.name || m.attachment.kind) + "]");
+        }
+      } else if (m.image) {
+        lines.push("InfoAI: [Generated image: " + (m.imagePrompt || "") + "]");
+      } else if (m.content) {
+        lines.push("InfoAI: " + m.content);
+      }
+      lines.push("");
+    });
+    lines.push("— Shared from InfoAI, developed by ZINX");
+    return lines.join("\n");
+  }
+
+  exportBtn.addEventListener("click", function () {
+    var chat = getActiveChat();
+    if (!chat || chat.messages.length === 0) {
+      showError("Nothing to export yet — send a message first.");
+      return;
+    }
+    var text = chatAsText(chat);
+    if (navigator.share) {
+      navigator
+        .share({ title: "InfoAI chat — " + chat.title, text: text })
+        .catch(function () {
+          // User cancelled the share sheet; nothing to do.
+        });
+      return;
+    }
+    var blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "infoai-chat.txt";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () {
+      URL.revokeObjectURL(url);
+    }, 2000);
+  });
+
+  // ---------- Prompt library ----------
+
+  var PROMPT_LIBRARY = [
+    { cat: "Study", title: "Explain simply", text: "Explain [topic] in very simple words, like I am 10 years old, with one real-life example." },
+    { cat: "Study", title: "Exam notes", text: "Make short exam-ready notes on [topic]: key points, formulas/definitions, and 5 likely questions with answers." },
+    { cat: "Writing", title: "Resume builder", text: "Help me write a professional resume. Ask me about my education, skills and experience one by one, then write the resume." },
+    { cat: "Writing", title: "Essay writer", text: "Write a 300-word essay on [topic] with introduction, main points and conclusion." },
+    { cat: "Writing", title: "Shayari", text: "Ek khoobsurat si shayari likho [topic] par, Roman Hindi mein." },
+    { cat: "Business", title: "Business ideas", text: "Give me 5 small business ideas I can start in India with under Rs 50,000, with cost and first steps for each." },
+    { cat: "Business", title: "Instagram caption", text: "Write 5 catchy Instagram captions in Hinglish for a photo of [describe photo], with hashtags." },
+    { cat: "Code", title: "Build a website", text: "Write a complete single-file HTML page for [describe the page]. Make it look modern and professional." },
+    { cat: "Code", title: "Fix my code", text: "Find the bug in this code and fix it, then explain the mistake in simple words:\n\n[paste your code here]" },
+    { cat: "Daily life", title: "Meal plan", text: "Make a simple 7-day Indian meal plan for [goal: weight loss / muscle gain / budget], with a grocery list." },
+    { cat: "Daily life", title: "Trip planner", text: "Plan a [days]-day trip to [place] on a budget of Rs [amount]: where to stay, what to see, and daily plan." },
+    { cat: "Fun", title: "Story time", text: "Ek chhoti si mazedaar kahani sunao jisme ek [character] ho, aur end mein ek seekh (moral) ho." }
+  ];
+
+  function buildPromptGrid() {
+    promptGrid.innerHTML = "";
+    PROMPT_LIBRARY.forEach(function (p) {
+      var card = document.createElement("button");
+      card.type = "button";
+      card.className = "prompt-card";
+      var cat = document.createElement("span");
+      cat.className = "prompt-cat";
+      cat.textContent = p.cat;
+      card.appendChild(cat);
+      var title = document.createElement("strong");
+      title.textContent = p.title;
+      card.appendChild(title);
+      card.appendChild(document.createTextNode(p.text));
+      card.addEventListener("click", function () {
+        promptsModal.hidden = true;
+        composerInput.value = p.text;
+        autoResizeTextarea();
+        composerInput.focus();
+        closeSidebarMobile();
+      });
+      promptGrid.appendChild(card);
+    });
+  }
+
+  promptsBtn.addEventListener("click", function () {
+    promptsModal.hidden = false;
+  });
+  promptsCloseBtn.addEventListener("click", function () {
+    promptsModal.hidden = true;
+  });
+  promptsModal.addEventListener("click", function (e) {
+    if (e.target === promptsModal) promptsModal.hidden = true;
+  });
+
+  // ---------- Voice input (speak your message) ----------
+
+  var SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var recognition = null;
+  var recognizing = false;
+
+  if (!SpeechRecognitionCtor) {
+    micBtn.hidden = true;
+  } else {
+    micBtn.addEventListener("click", function () {
+      if (recognizing && recognition) {
+        recognition.stop();
+        return;
+      }
+      recognition = new SpeechRecognitionCtor();
+      recognition.lang = "hi-IN";
+      recognition.interimResults = true;
+      recognition.continuous = false;
+      var baseText = composerInput.value ? composerInput.value.replace(/\s+$/, "") + " " : "";
+      recognition.onresult = function (event) {
+        var transcript = "";
+        for (var i = 0; i < event.results.length; i++) {
+          transcript += event.results[i][0].transcript;
+        }
+        composerInput.value = baseText + transcript;
+        autoResizeTextarea();
+      };
+      recognition.onend = function () {
+        recognizing = false;
+        micBtn.classList.remove("recording");
+        composerInput.focus();
+      };
+      recognition.onerror = function () {
+        recognizing = false;
+        micBtn.classList.remove("recording");
+      };
+      try {
+        recognition.start();
+        recognizing = true;
+        micBtn.classList.add("recording");
+      } catch (e) {
+        recognizing = false;
+        micBtn.classList.remove("recording");
+      }
+    });
+  }
+
+  // ---------- Spoken replies (listen button) ----------
+
+  var speakingBtn = null;
+
+  function toggleSpeak(text, btn) {
+    if (!("speechSynthesis" in window)) return;
+    if (window.speechSynthesis.speaking) {
+      window.speechSynthesis.cancel();
+      if (speakingBtn) speakingBtn.classList.remove("speaking");
+      var wasThis = speakingBtn === btn;
+      speakingBtn = null;
+      if (wasThis) return;
+    }
+    var clean = (text || "")
+      .replace(/```[\s\S]*?```/g, " code block. ")
+      .replace(/[#>*_`|]/g, "")
+      .replace(/\[(.*?)\]\(.*?\)/g, "$1")
+      .trim();
+    if (!clean) return;
+    var utterance = new SpeechSynthesisUtterance(clean.slice(0, 1200));
+    // Devanagari text gets a Hindi voice; Roman text gets Indian English.
+    utterance.lang = /[ऀ-ॿ]/.test(clean) ? "hi-IN" : "en-IN";
+    utterance.rate = 1;
+    utterance.onend = function () {
+      btn.classList.remove("speaking");
+      if (speakingBtn === btn) speakingBtn = null;
+    };
+    utterance.onerror = utterance.onend;
+    speakingBtn = btn;
+    btn.classList.add("speaking");
+    window.speechSynthesis.speak(utterance);
+  }
+
+  // ---------- Attachments (photo / file) ----------
+
+  var MAX_FILE_TEXT_CHARS = 24000;
+
+  function renderAttachmentPreview() {
+    attachmentPreview.innerHTML = "";
+    if (!pendingAttachment) {
+      attachmentPreview.hidden = true;
+      return;
+    }
+    attachmentPreview.hidden = false;
+    var chip = document.createElement("div");
+    chip.className = "attachment-chip";
+    if (pendingAttachment.kind === "image" && pendingAttachment.dataUrl) {
+      var img = document.createElement("img");
+      img.src = pendingAttachment.dataUrl;
+      img.alt = pendingAttachment.name || "Attached photo";
+      chip.appendChild(img);
+    }
+    var name = document.createElement("span");
+    name.className = "attachment-name";
+    name.textContent = pendingAttachment.name || "Attachment";
+    chip.appendChild(name);
+    var remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "attachment-remove";
+    remove.setAttribute("aria-label", "Remove attachment");
+    remove.innerHTML =
+      '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+    remove.addEventListener("click", function () {
+      pendingAttachment = null;
+      renderAttachmentPreview();
+    });
+    chip.appendChild(remove);
+    attachmentPreview.appendChild(chip);
+  }
+
+  // Downscale photos before sending: faster uploads, smaller storage.
+  function readImageAttachment(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        var maxSide = 1024;
+        var scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        var canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        var ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve({
+          kind: "image",
+          name: file.name,
+          dataUrl: canvas.toDataURL("image/jpeg", 0.78)
+        });
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        reject(new Error("Could not read that photo."));
+      };
+      img.src = url;
+    });
+  }
+
+  function readTextAttachment(file) {
+    return file.text().then(function (text) {
+      return {
+        kind: "file",
+        name: file.name,
+        text: text.slice(0, MAX_FILE_TEXT_CHARS)
+      };
+    });
+  }
+
+  // PDF text extraction with pdf.js (loaded from CDN in index.html).
+  function readPdfAttachment(file) {
+    if (!window.pdfjsLib) {
+      return Promise.reject(new Error("PDF reader could not load. Check your internet and try again."));
+    }
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    return file.arrayBuffer().then(function (buffer) {
+      return window.pdfjsLib.getDocument({ data: buffer }).promise;
+    }).then(function (pdf) {
+      var pages = Math.min(pdf.numPages, 30);
+      var chain = Promise.resolve("");
+      var collect = function (pageNo) {
+        return function (acc) {
+          if (acc.length >= MAX_FILE_TEXT_CHARS) return acc;
+          return pdf.getPage(pageNo).then(function (page) {
+            return page.getTextContent();
+          }).then(function (content) {
+            var pageText = content.items
+              .map(function (item) {
+                return item.str;
+              })
+              .join(" ");
+            return acc + pageText + "\n";
+          });
+        };
+      };
+      for (var p = 1; p <= pages; p++) {
+        chain = chain.then(collect(p));
+      }
+      return chain.then(function (text) {
+        if (!text.trim()) {
+          throw new Error("No readable text found in that PDF (it may be scanned images).");
+        }
+        return {
+          kind: "file",
+          name: file.name,
+          text: text.slice(0, MAX_FILE_TEXT_CHARS)
+        };
+      });
+    });
+  }
+
+  attachBtn.addEventListener("click", function () {
+    fileInput.click();
+  });
+
+  fileInput.addEventListener("change", function () {
+    var file = fileInput.files && fileInput.files[0];
+    fileInput.value = "";
+    if (!file) return;
+    var work;
+    if (file.type && file.type.indexOf("image/") === 0) {
+      work = readImageAttachment(file);
+    } else if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+      work = readPdfAttachment(file);
+    } else {
+      work = readTextAttachment(file);
+    }
+    work.then(
+      function (attachment) {
+        pendingAttachment = attachment;
+        renderAttachmentPreview();
+        composerInput.focus();
+      },
+      function (err) {
+        showError(err && err.message ? err.message : "Could not read that file.");
+      }
+    );
+  });
+
+  // ---------- Install as app (PWA) ----------
+
+  if ("serviceWorker" in navigator && /^https?:$/.test(window.location.protocol)) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("sw.js").catch(function () {
+        // Offline support is a bonus; the app works without it.
+      });
+    });
+  }
+
   // ---------- Init ----------
 
   // Drop any placeholder left behind by a reload during a Pollinations
@@ -1823,6 +2465,11 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     saveActiveChatId();
   }
 
+  applyTheme();
+  personalitySelect.value = PERSONALITIES[settings.personality] !== undefined
+    ? settings.personality
+    : "default";
+  buildPromptGrid();
   renderChatList();
   renderMessages();
   updateProviderStatus();
