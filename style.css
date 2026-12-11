@@ -14,8 +14,8 @@
 :root {
   --bg: #060913;
   --bg-2: #0a0f1e;
-  --glass: rgba(255, 255, 255, 0.04);
-  --glass-strong: rgba(255, 255, 255, 0.08);
+  --glass: rgba(255, 255, 255, 0.06);
+  --glass-strong: rgba(255, 255, 255, 0.11);
   --glass-border: rgba(255, 255, 255, 0.09);
   --text: #eef1ff;
   --text-dim: #a7b0cc;
@@ -37,8 +37,8 @@
 [data-theme="light"] {
   --bg: #eef2fb;
   --bg-2: #e2e9f8;
-  --glass: rgba(255, 255, 255, 0.55);
-  --glass-strong: rgba(255, 255, 255, 0.8);
+  --glass: rgba(255, 255, 255, 0.74);
+  --glass-strong: rgba(255, 255, 255, 0.94);
   --glass-border: rgba(15, 23, 42, 0.1);
   --text: #0f172a;
   --text-dim: #475569;
@@ -112,7 +112,6 @@ select {
   width: 72vmax;
   height: 72vmax;
   border-radius: 50%;
-  filter: blur(90px);
   opacity: 0.5;
   will-change: transform;
 }
@@ -120,25 +119,13 @@ select {
 .aurora::before {
   top: -32vmax;
   right: -18vmax;
-  background: radial-gradient(circle at 35% 35%, rgba(45, 212, 191, 0.55), rgba(56, 189, 248, 0.28) 45%, transparent 68%);
-  animation: aurora-drift-a 26s ease-in-out infinite alternate;
+  background: radial-gradient(closest-side at 42% 42%, rgba(45, 212, 191, 0.5), rgba(56, 189, 248, 0.24) 55%, transparent 100%);
 }
 
 .aurora::after {
   bottom: -38vmax;
   left: -20vmax;
-  background: radial-gradient(circle at 60% 40%, rgba(192, 132, 252, 0.5), rgba(129, 140, 248, 0.3) 48%, transparent 70%);
-  animation: aurora-drift-b 32s ease-in-out infinite alternate;
-}
-
-@keyframes aurora-drift-a {
-  from { transform: translate(0, 0) scale(1); }
-  to { transform: translate(-9vmax, 7vmax) scale(1.14); }
-}
-
-@keyframes aurora-drift-b {
-  from { transform: translate(0, 0) scale(1.08); }
-  to { transform: translate(8vmax, -6vmax) scale(0.96); }
+  background: radial-gradient(closest-side at 55% 45%, rgba(192, 132, 252, 0.46), rgba(129, 140, 248, 0.26) 55%, transparent 100%);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -178,8 +165,6 @@ select {
   width: 272px;
   flex-shrink: 0;
   background: var(--glass);
-  -webkit-backdrop-filter: blur(22px) saturate(150%);
-  backdrop-filter: blur(22px) saturate(150%);
   border-right: 1px solid var(--glass-border);
   display: flex;
   flex-direction: column;
@@ -449,8 +434,6 @@ select {
   padding: 10px 16px;
   min-height: 58px;
   background: var(--glass);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
-  backdrop-filter: blur(18px) saturate(150%);
   border-bottom: 1px solid var(--glass-border);
 }
 
@@ -598,12 +581,10 @@ select {
 .message.assistant .message-body {
   flex: 1;
   background: var(--glass);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
   border: 1px solid var(--glass-border);
   border-radius: 6px 20px 20px 20px;
   padding: 14px 18px 10px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
 }
 
 .message-body p:first-child {
@@ -893,8 +874,6 @@ select {
 
 .chip {
   background: var(--glass);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
   color: var(--text-dim);
   border: 1px solid var(--glass-border);
   border-radius: 16px;
@@ -940,8 +919,6 @@ select {
   align-items: center;
   gap: 6px;
   background: var(--glass);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
   color: var(--text-dim);
   border: 1px solid var(--glass-border);
   border-radius: 999px;
@@ -966,8 +943,6 @@ select {
 .personality-select {
   margin-left: auto;
   background: var(--glass);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
   border: 1px solid var(--glass-border);
   border-radius: 999px;
   padding: 7px 12px;
@@ -994,8 +969,6 @@ select {
   align-items: center;
   gap: 10px;
   background: var(--glass-strong);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
   border: 1px solid rgba(56, 189, 248, 0.45);
   border-radius: 14px;
   padding: 7px 8px 7px 7px;
@@ -1044,8 +1017,6 @@ select {
   align-items: flex-end;
   gap: 6px;
   background: var(--glass-strong);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
-  backdrop-filter: blur(22px) saturate(160%);
   border: 1px solid var(--glass-border);
   border-radius: 26px;
   padding: 9px 9px 9px 10px;
@@ -1174,8 +1145,6 @@ select {
   position: fixed;
   inset: 0;
   background: rgba(3, 6, 16, 0.62);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1186,8 +1155,6 @@ select {
 .settings-panel,
 .prompts-panel {
   background: var(--glass-strong);
-  -webkit-backdrop-filter: blur(28px) saturate(160%);
-  backdrop-filter: blur(28px) saturate(160%);
   border: 1px solid var(--glass-border);
   border-radius: 24px;
   padding: 26px;
@@ -1387,8 +1354,6 @@ select {
   gap: 15px;
   text-align: center;
   background: var(--glass);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  backdrop-filter: blur(24px) saturate(160%);
   border: 1px solid var(--glass-border);
   border-radius: 28px;
   padding: 38px 34px;
@@ -1533,8 +1498,6 @@ select {
 
 .preview-panel {
   background: var(--glass-strong);
-  -webkit-backdrop-filter: blur(28px) saturate(160%);
-  backdrop-filter: blur(28px) saturate(160%);
   border: 1px solid var(--glass-border);
   border-radius: 22px;
   width: 100%;
@@ -1624,8 +1587,6 @@ select {
     position: fixed;
     inset: 0;
     background: rgba(3, 6, 16, 0.55);
-    -webkit-backdrop-filter: blur(4px);
-    backdrop-filter: blur(4px);
     z-index: 20;
     opacity: 0;
     pointer-events: none;

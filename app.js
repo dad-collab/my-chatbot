@@ -1385,6 +1385,14 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
         var decoder = new TextDecoder();
         var buffer = "";
         var done = false;
+        var lastRenderAt = 0;
+
+        function renderStream() {
+          bodyEl.innerHTML = renderMarkdown(assistantMsg.content);
+          addCopyButtons(bodyEl);
+          scrollToBottom();
+          lastRenderAt = Date.now();
+        }
 
         function pump() {
           return reader.read().then(function (result) {
@@ -1412,9 +1420,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
                   parsed.choices[0].delta.content;
                 if (delta) {
                   assistantMsg.content += delta;
-                  bodyEl.innerHTML = renderMarkdown(assistantMsg.content);
-                  addCopyButtons(bodyEl);
-                  scrollToBottom();
+                  if (Date.now() - lastRenderAt > 60) renderStream();
                 }
               } catch (e) {
                 // Skip malformed stream lines.
@@ -1426,6 +1432,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
         }
 
         return pump().then(function () {
+          renderStream();
           // Flush any leftover buffered text.
           if (buffer.trim().length > 0 && buffer.trim().indexOf("data:") === 0) {
             try {
