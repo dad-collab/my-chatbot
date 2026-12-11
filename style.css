@@ -1703,3 +1703,104 @@ select {
     font-size: 11px;
   }
 }
+
+/* ---------- Settings: name, memory, backup ---------- */
+
+.field input[type="text"] {
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 11px 14px;
+  outline: none;
+  width: 100%;
+}
+
+.field input[type="text"]:focus {
+  border-color: var(--accent);
+}
+
+.memory-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.memory-toggle input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent);
+}
+
+.memory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.memory-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 14px;
+}
+
+.memory-row span {
+  flex: 1;
+  min-width: 0;
+}
+
+.memory-del {
+  background: none;
+  border: none;
+  color: var(--error);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 2px 4px;
+  flex-shrink: 0;
+}
+
+.memory-add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.memory-add input[type="text"] {
+  flex: 1;
+  min-width: 160px;
+}
+
+.memory-add .btn-secondary {
+  padding: 10px 16px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+/* ---------- Code run output ---------- */
+
+.code-block .code-output {
+  margin: 8px 0 0;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 15px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #a7f3d0;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+[data-theme="light"] .code-block .code-output {
+  background: #0d1117;
+}

@@ -186,6 +186,16 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   var incognitoBtn = $("incognitoBtn");
   var incognitoBadge = $("incognitoBadge");
   var exportBtn = $("exportBtn");
+  var shareLinkBtn = $("shareLinkBtn");
+  var emptyTagline = $("emptyTagline");
+  var settingUserName = $("settingUserName");
+  var memoryToggle = $("memoryToggle");
+  var memoryList = $("memoryList");
+  var memoryInput = $("memoryInput");
+  var memoryAddBtn = $("memoryAddBtn");
+  var backupBtn = $("backupBtn");
+  var restoreBtn = $("restoreBtn");
+  var restoreInput = $("restoreInput");
   var promptsBtn = $("promptsBtn");
   var promptsModal = $("promptsModal");
   var promptsCloseBtn = $("promptsCloseBtn");
@@ -244,7 +254,9 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       webMode: false,
       imageMode: false,
       theme: "dark",
-      personality: "default"
+      personality: "default",
+      userName: "",
+      memoryOn: true
     };
   }
 
@@ -279,6 +291,8 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       if (parsed.imageMode === true) s.imageMode = true;
       if (parsed.theme === "light" || parsed.theme === "dark") s.theme = parsed.theme;
       if (PERSONALITIES[parsed.personality]) s.personality = parsed.personality;
+      if (typeof parsed.userName === "string") s.userName = parsed.userName.slice(0, 40);
+      if (parsed.memoryOn === false) s.memoryOn = false;
       // Older saves also hold provider, apiKey, model and tavilyKey
       // fields. They are ignored now: visitors enter no keys, the tier
       // picks the model, and web search is keyless.
@@ -446,6 +460,27 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       wrapper.appendChild(pre);
       var codeEl = pre.querySelector("code");
       var lang = codeLanguage(codeEl);
+      if (lang === "javascript" || lang === "js" || lang === "python" || lang === "py") {
+        var codeRunBtn = document.createElement("button");
+        codeRunBtn.type = "button";
+        codeRunBtn.className = "run-btn";
+        codeRunBtn.textContent = "Run";
+        codeRunBtn.title = "Run this code right here in your browser";
+        codeRunBtn.addEventListener(
+          "click",
+          (function (codePre, codeLang, wrap) {
+            return function () {
+              var el = codePre.querySelector("code");
+              runCode(
+                codeLang,
+                el ? el.textContent : codePre.textContent,
+                wrap
+              );
+            };
+          })(pre, lang, wrapper)
+        );
+        wrapper.appendChild(codeRunBtn);
+      }
       if (lang === "html") {
         var runBtn = document.createElement("button");
         runBtn.type = "button";
@@ -499,6 +534,124 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       );
       wrapper.appendChild(btn);
     }
+  }
+
+
+  // ---------- Run JavaScript / Python in the browser ----------
+
+  function codeOutputBox(wrapper) {
+    var box = wrapper.querySelector(".code-output");
+    if (!box) {
+      box = document.createElement("pre");
+      box.className = "code-output";
+      wrapper.appendChild(box);
+    }
+    box.hidden = false;
+    return box;
+  }
+
+  function runCode(lang, code, wrapper) {
+    var box = codeOutputBox(wrapper);
+    if (lang === "python" || lang === "py") {
+      runPython(code, box);
+    } else {
+      runJavaScript(code, box);
+    }
+  }
+
+  // JavaScript runs in a sandboxed frame with no access to this app;
+  // console output is posted back and shown under the code block.
+  function runJavaScript(code, box) {
+    box.textContent = "Running...";
+    var token = "run-" + Date.now().toString(36) + Math.random().toString(36).slice(2);
+    var lines = [];
+    var frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.style.display = "none";
+    var finished = false;
+    function finish() {
+      if (finished) return;
+      finished = true;
+      window.removeEventListener("message", onMessage);
+      if (frame.parentNode) frame.parentNode.removeChild(frame);
+      box.textContent = lines.length ? lines.join("\n") : "(no output)";
+    }
+    function onMessage(e) {
+      if (!e.data || e.data.token !== token) return;
+      if (e.data.type === "log") lines.push(String(e.data.text));
+      if (e.data.type === "done") finish();
+    }
+    window.addEventListener("message", onMessage);
+    setTimeout(finish, 6000);
+    var harness =
+      "<script>" +
+      "var send=function(type,text){parent.postMessage({token:" +
+      JSON.stringify(token) +
+      ",type:type,text:text},'*')};" +
+      "['log','info','warn','error'].forEach(function(k){" +
+      "console[k]=function(){send('log',Array.prototype.map.call(arguments,function(a){" +
+      "try{return typeof a==='object'?JSON.stringify(a):String(a)}catch(e){return String(a)}}).join(' '))}});" +
+      "window.onerror=function(msg){send('log','Error: '+msg)};" +
+      "try{" + code + "\n}catch(e){send('log','Error: '+(e&&e.message?e.message:e))}" +
+      "send('done');" +
+      "<\/script>";
+    frame.srcdoc = harness;
+    document.body.appendChild(frame);
+  }
+
+  // Python runs through Pyodide (real CPython compiled to WebAssembly),
+  // loaded from a CDN the first time someone presses Run.
+  var pyodidePromise = null;
+  function loadPyodideOnce() {
+    if (pyodidePromise) return pyodidePromise;
+    pyodidePromise = new Promise(function (resolve, reject) {
+      var script = document.createElement("script");
+      script.src =
+        "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js";
+      script.onload = function () {
+        window
+          .loadPyodide({
+            indexURL: "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/"
+          })
+          .then(resolve, reject);
+      };
+      script.onerror = function () {
+        pyodidePromise = null;
+        reject(new Error("Could not load Python. Check your connection."));
+      };
+      document.head.appendChild(script);
+    });
+    return pyodidePromise;
+  }
+
+  function runPython(code, box) {
+    box.textContent = pyodidePromise
+      ? "Running..."
+      : "Loading Python (first time only, about 10 MB)...";
+    loadPyodideOnce()
+      .then(function (pyodide) {
+        var lines = [];
+        pyodide.setStdout({
+          batched: function (line) { lines.push(line); }
+        });
+        pyodide.setStderr({
+          batched: function (line) { lines.push(line); }
+        });
+        box.textContent = "Running...";
+        return pyodide
+          .runPythonAsync(code)
+          .then(function () {
+            box.textContent = lines.length ? lines.join("\n") : "(no output)";
+          })
+          .catch(function (err) {
+            var msg = String((err && err.message) || err);
+            box.textContent =
+              (lines.length ? lines.join("\n") + "\n" : "") + msg;
+          });
+      })
+      .catch(function (err) {
+        box.textContent = String((err && err.message) || err);
+      });
   }
 
   // ---------- HTML preview (sandboxed) ----------
@@ -1254,6 +1407,22 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     if (personality) {
       system = (system ? system + "\n\n" : "") + personality;
     }
+    if (!isIncognito()) {
+      if (settings.userName) {
+        system +=
+          "\n\nThe user's name is " + settings.userName +
+          ". Use it naturally now and then, not in every reply.";
+      }
+      if (settings.memoryOn) {
+        var memories = loadMemories();
+        if (memories.length) {
+          system +=
+            "\n\nThings you remember about the user from earlier chats:\n- " +
+            memories.join("\n- ") +
+            "\nUse these naturally when relevant. Do not recite the list.";
+        }
+      }
+    }
     if (extra && extra.webContext) {
       system = (system ? system + "\n\n" : "") + extra.webContext;
     }
@@ -1793,6 +1962,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       renderAttachmentPreview();
     }
     chat.messages.push(userMsg);
+    if (!isIncognito()) rememberFromMessage(clean);
     autoTitle(chat, clean);
     saveChats();
 
@@ -2017,12 +2187,294 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     composerInput.focus();
   });
 
+
+  // ---------- Memory (remembered facts, stored on this device) ----------
+
+  var MEMORY_KEY = "infoai-memory";
+
+  function loadMemories() {
+    try {
+      var parsed = JSON.parse(localStorage.getItem(MEMORY_KEY) || "[]");
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(function (m) {
+        return typeof m === "string" && m.trim();
+      }).slice(0, 30);
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveMemories(list) {
+    try {
+      localStorage.setItem(MEMORY_KEY, JSON.stringify(list.slice(0, 30)));
+    } catch (e) {
+      // Storage unavailable; memory just will not persist.
+    }
+  }
+
+  function addMemory(fact) {
+    fact = (fact || "").trim().slice(0, 200);
+    if (!fact) return false;
+    var list = loadMemories();
+    var exists = list.some(function (m) {
+      return m.toLowerCase() === fact.toLowerCase();
+    });
+    if (exists) return false;
+    list.push(fact);
+    saveMemories(list);
+    return true;
+  }
+
+  // Pick up obvious facts the user states about themselves, so memory
+  // works without any extra setup. Anything can be removed in Settings.
+  function rememberFromMessage(text) {
+    if (!settings.memoryOn || !text) return;
+    var t = text.trim();
+    var patterns = [
+      /^(?:please\s+)?remember(?:\s+that)?\s*[:,-]?\s+(.{3,160})$/i,
+      /^yaad\s+rakh(?:na)?\s*[:,-]?\s+(.{3,160})$/i,
+      /^mera\s+naam\s+([A-Za-z][A-Za-z ]{0,30}?)\s+(?:hai|h)\b/i,
+      /^my\s+name\s+is\s+([A-Za-z][A-Za-z ]{0,30})\b/i,
+      /^mujhe\s+(.{2,60}?)\s+(?:bahut\s+)?pasand\s+(?:hai|h)\b/i,
+      /^i\s+(?:really\s+)?(?:like|love)\s+(.{2,60})$/i,
+      /^main\s+(.{2,60}?)\s+(?:mein|me)\s+rehta\s+(?:hoon|hu)\b/i,
+      /^i\s+live\s+in\s+(.{2,60})$/i
+    ];
+    for (var i = 0; i < patterns.length; i++) {
+      var m = t.match(patterns[i]);
+      if (m && m[1]) {
+        var fact = m[1].trim().replace(/[.!]+$/, "");
+        if (i === 2 || i === 3) {
+          fact = "The user's name is " + fact;
+          if (!settings.userName) {
+            settings.userName = m[1].trim();
+            saveSettings();
+            applyNameGreeting();
+          }
+        } else if (i === 4 || i === 5) {
+          fact = "The user likes " + fact;
+        } else if (i === 6 || i === 7) {
+          fact = "The user lives in " + fact;
+        }
+        addMemory(fact);
+        return;
+      }
+    }
+  }
+
+  function applyNameGreeting() {
+    if (!emptyTagline) return;
+    emptyTagline.textContent = settings.userName
+      ? "Hello, " + settings.userName +
+        " — ask anything: chat, code, web search, images, photos and files. In your language."
+      : "Ask anything — chat, code, web search, images, photos and files. In your language.";
+  }
+
+  // ---------- Share link (whole chat inside the URL, no server) ----------
+
+  function encodeShare(chat) {
+    var data = {
+      t: chat.title,
+      m: chat.messages
+        .filter(function (m) { return !m.image && (m.content || "").trim(); })
+        .map(function (m) { return [m.role === "user" ? "u" : "a", m.content]; })
+    };
+    var json = JSON.stringify(data);
+    var b64 = btoa(unescape(encodeURIComponent(json)));
+    return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function decodeShare(code) {
+    var b64 = code.replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    var json = decodeURIComponent(escape(atob(b64)));
+    var data = JSON.parse(json);
+    if (!data || !Array.isArray(data.m)) return null;
+    return {
+      id: "shared-" + Date.now().toString(36),
+      title: typeof data.t === "string" ? data.t.slice(0, 80) : "Shared chat",
+      messages: data.m
+        .filter(function (p) {
+          return Array.isArray(p) && typeof p[1] === "string" && p[1].trim();
+        })
+        .map(function (p) {
+          return { role: p[0] === "u" ? "user" : "assistant", content: p[1] };
+        })
+    };
+  }
+
+  shareLinkBtn.addEventListener("click", function () {
+    var chat = getActiveChat();
+    if (!chat || chat.messages.length === 0) {
+      showError("Nothing to share yet — send a message first.");
+      return;
+    }
+    var link = location.origin + location.pathname + "#c=" + encodeShare(chat);
+    if (link.length > 8000) {
+      showError(
+        "This chat is too long for a share link. Use the download button instead."
+      );
+      return;
+    }
+    var done = function () {
+      transientNote = "Share link copied — send it to anyone, they can read this chat.";
+      renderMessages();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(link).then(done, function () {
+        window.prompt("Copy your share link:", link);
+      });
+    } else {
+      window.prompt("Copy your share link:", link);
+    }
+  });
+
+  // A shared link opens as a read-only copy in memory; it is never added
+  // to the visitor's own history unless they keep chatting in it.
+  function openSharedChatIfPresent() {
+    var match = location.hash.match(/#c=([A-Za-z0-9_-]+)/);
+    if (!match) return false;
+    try {
+      var shared = decodeShare(match[1]);
+      if (!shared || shared.messages.length === 0) return false;
+      incognitoChat = shared;
+      activeChatId = shared.id;
+      transientNote =
+        "You are viewing a shared chat. Send a message to continue it as your own.";
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // ---------- Backup and restore (all chats in one file) ----------
+
+  backupBtn.addEventListener("click", function () {
+    var data = {
+      app: "InfoAI",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      chats: chats,
+      settings: settings,
+      memories: loadMemories()
+    };
+    var blob = new Blob([JSON.stringify(data, null, 2)], {
+      type: "application/json"
+    });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "infoai-backup.json";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  });
+
+  restoreBtn.addEventListener("click", function () {
+    restoreInput.click();
+  });
+
+  restoreInput.addEventListener("change", function () {
+    var file = restoreInput.files && restoreInput.files[0];
+    restoreInput.value = "";
+    if (!file) return;
+    file.text().then(function (text) {
+      var data;
+      try {
+        data = JSON.parse(text);
+      } catch (e) {
+        showError("That file is not a valid InfoAI backup.");
+        return;
+      }
+      if (!data || data.app !== "InfoAI" || !Array.isArray(data.chats)) {
+        showError("That file is not a valid InfoAI backup.");
+        return;
+      }
+      var known = {};
+      chats.forEach(function (c) { known[c.id] = true; });
+      var added = 0;
+      data.chats.forEach(function (c) {
+        if (c && c.id && Array.isArray(c.messages) && !known[c.id]) {
+          chats.push(c);
+          added++;
+        }
+      });
+      if (Array.isArray(data.memories)) {
+        data.memories.forEach(function (m) { addMemory(m); });
+      }
+      if (data.settings && typeof data.settings.userName === "string" &&
+          !settings.userName) {
+        settings.userName = data.settings.userName.slice(0, 40);
+        saveSettings();
+        applyNameGreeting();
+      }
+      saveChats();
+      renderChatList();
+      closeSettings();
+      transientNote =
+        "Backup restored: " + added + " chat" + (added === 1 ? "" : "s") +
+        " added.";
+      renderMessages();
+    }).catch(function () {
+      showError("Could not read that backup file.");
+    });
+  });
+
   // ---------- Settings ----------
+
+  function renderMemoryList() {
+    memoryList.innerHTML = "";
+    var list = loadMemories();
+    if (list.length === 0) {
+      var empty = document.createElement("p");
+      empty.className = "settings-note";
+      empty.textContent =
+        "Nothing remembered yet. Tell InfoAI things like \"mera naam Aman hai\" or add one here.";
+      memoryList.appendChild(empty);
+      return;
+    }
+    list.forEach(function (fact, index) {
+      var row = document.createElement("div");
+      row.className = "memory-row";
+      var label = document.createElement("span");
+      label.textContent = fact;
+      var del = document.createElement("button");
+      del.type = "button";
+      del.className = "memory-del";
+      del.textContent = "Remove";
+      del.addEventListener("click", function () {
+        var current = loadMemories();
+        current.splice(index, 1);
+        saveMemories(current);
+        renderMemoryList();
+      });
+      row.appendChild(label);
+      row.appendChild(del);
+      memoryList.appendChild(row);
+    });
+  }
+
+  memoryAddBtn.addEventListener("click", function () {
+    if (addMemory(memoryInput.value)) {
+      memoryInput.value = "";
+      renderMemoryList();
+    }
+  });
+
+  memoryInput.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      memoryAddBtn.click();
+    }
+  });
 
   function openSettings() {
     settingSystemPrompt.value = settings.systemPrompt;
+    settingUserName.value = settings.userName || "";
+    memoryToggle.checked = settings.memoryOn !== false;
+    renderMemoryList();
     settingsModal.hidden = false;
-    settingSystemPrompt.focus();
   }
 
   function closeSettings() {
@@ -2037,7 +2489,10 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
 
   saveSettingsBtn.addEventListener("click", function () {
     settings.systemPrompt = settingSystemPrompt.value.trim() || DEFAULT_SYSTEM_PROMPT;
+    settings.userName = settingUserName.value.trim().slice(0, 40);
+    settings.memoryOn = memoryToggle.checked;
     saveSettings();
+    applyNameGreeting();
     closeSettings();
   });
 
@@ -2482,7 +2937,9 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     saveActiveChatId();
   }
 
+  openSharedChatIfPresent();
   applyTheme();
+  applyNameGreeting();
   personalitySelect.value = PERSONALITIES[settings.personality] !== undefined
     ? settings.personality
     : "default";
