@@ -1161,20 +1161,18 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       canvas.height = h;
       var ctx = canvas.getContext("2d");
       ctx.drawImage(img, 0, 0, w, h);
-      // Small translucent InfoAI signature, bottom-left. The free
-      // service's own corner logo is left untouched: hiding another
-      // service's name is not right. It disappears legitimately once
-      // the owner's free Pollinations API key is connected.
-      var fontSize = Math.max(13, Math.round(w * 0.021));
-      ctx.font = "600 " + fontSize + "px Sora, Inter, sans-serif";
+      // Small transparent InfoAI signature, bottom-left: clean font,
+      // no logo mark, light enough to sit quietly on the picture.
+      var fontSize = Math.max(13, Math.round(w * 0.02));
+      ctx.font = "500 " + fontSize + "px Inter, sans-serif";
       ctx.textBaseline = "alphabetic";
       ctx.textAlign = "left";
-      ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
-      ctx.shadowBlur = 5;
+      ctx.shadowColor = "rgba(0, 0, 0, 0.35)";
+      ctx.shadowBlur = 4;
       ctx.shadowOffsetY = 1;
-      ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
       ctx.fillText(
-        "\u2726 InfoAI",
+        "InfoAI",
         Math.round(w * 0.022),
         h - Math.round(h * 0.02)
       );
