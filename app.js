@@ -337,6 +337,13 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
             delete msgs[j].attachment.dataUrl;
             stripped = true;
           }
+          if (
+            typeof msgs[j].image === "string" &&
+            msgs[j].image.indexOf("data:") === 0
+          ) {
+            msgs[j].image = "";
+            stripped = true;
+          }
         }
       }
       if (stripped) {
@@ -1075,13 +1082,8 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     function imageUrlFor(attemptNo) {
       var prompt = encodeURIComponent(msg.enhancedPrompt || msg.imagePrompt || "");
       var seed = Math.floor(Math.random() * 1000000);
-      // Alternate hosts: each has its own free-limit pool.
-      if (attemptNo % 2 === 1) {
-        return (
-          "https://gen.pollinations.ai/image/" + prompt +
-          "?width=768&height=768&seed=" + seed
-        );
-      }
+      // Retries use the faster model; the first try used the
+      // best-quality one.
       return (
         POLL_IMAGE_BASE + prompt +
         "?width=768&height=768&model=turbo&nologo=true&seed=" + seed
@@ -1159,27 +1161,25 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       canvas.height = h;
       var ctx = canvas.getContext("2d");
       ctx.drawImage(img, 0, 0, w, h);
-      var stripH = Math.max(34, Math.round(h * 0.07));
-      var grad = ctx.createLinearGradient(0, h - stripH * 1.6, 0, h);
-      grad.addColorStop(0, "rgba(6, 9, 19, 0)");
-      grad.addColorStop(0.55, "rgba(6, 9, 19, 0.72)");
-      grad.addColorStop(1, "rgba(6, 9, 19, 0.92)");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, h - stripH * 1.6, w, stripH * 1.6);
-      var fontSize = Math.max(17, Math.round(stripH * 0.52));
-      ctx.textBaseline = "middle";
-      ctx.font = "700 " + fontSize + "px Sora, Inter, sans-serif";
-      var nameGrad = ctx.createLinearGradient(0, 0, fontSize * 5, 0);
-      nameGrad.addColorStop(0, "#2dd4bf");
-      nameGrad.addColorStop(0.6, "#38bdf8");
-      nameGrad.addColorStop(1, "#c084fc");
-      ctx.fillStyle = nameGrad;
-      ctx.fillText("InfoAI", Math.round(w * 0.035), h - stripH / 2);
-      ctx.font = "500 " + Math.round(fontSize * 0.72) + "px Inter, sans-serif";
-      ctx.fillStyle = "rgba(232, 234, 239, 0.85)";
-      var credit = "Developed by ZINX";
-      var creditW = ctx.measureText(credit).width;
-      ctx.fillText(credit, w - creditW - Math.round(w * 0.035), h - stripH / 2);
+      // Small translucent InfoAI signature, bottom-left. The free
+      // service's own corner logo is left untouched: hiding another
+      // service's name is not right. It disappears legitimately once
+      // the owner's free Pollinations API key is connected.
+      var fontSize = Math.max(13, Math.round(w * 0.021));
+      ctx.font = "600 " + fontSize + "px Sora, Inter, sans-serif";
+      ctx.textBaseline = "alphabetic";
+      ctx.textAlign = "left";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+      ctx.shadowBlur = 5;
+      ctx.shadowOffsetY = 1;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
+      ctx.fillText(
+        "\u2726 InfoAI",
+        Math.round(w * 0.022),
+        h - Math.round(h * 0.02)
+      );
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
       var dataUrl = canvas.toDataURL("image/jpeg", 0.92);
       img.src = dataUrl;
       openLink.href = dataUrl;
@@ -1487,11 +1487,48 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     renderMessages();
     markImageSent();
     enhanceImagePrompt(prompt).then(function (detailed) {
-      assistantMsg.image = pollinationsImageUrl(detailed);
       assistantMsg.enhancedPrompt = detailed;
-      saveChats();
-      renderMessages();
+      return ownGeneratorImage(detailed).then(function (dataUrl) {
+        assistantMsg.image = dataUrl || pollinationsImageUrl(detailed);
+        saveChats();
+        renderMessages();
+      });
     });
+  }
+
+
+  // The owner's own image generator (their Cloudflare account, reached
+  // through the proxy so the token stays on the server). Returns a data
+  // URL, or null when it is not set up / the day's free limit is over,
+  // in which case the free image route below takes over.
+  function ownGeneratorImage(prompt) {
+    if (!proxyConfigured()) return Promise.resolve(null);
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, 70000);
+    return fetch(PROXY_URL + "/api/image", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({ prompt: prompt })
+    })
+      .then(function (res) {
+        clearTimeout(timer);
+        if (!res.ok) return null;
+        return res.blob();
+      })
+      .then(function (blob) {
+        if (!blob) return null;
+        return new Promise(function (resolve) {
+          var reader = new FileReader();
+          reader.onload = function () { resolve(reader.result); };
+          reader.onerror = function () { resolve(null); };
+          reader.readAsDataURL(blob);
+        });
+      })
+      .catch(function () {
+        clearTimeout(timer);
+        return null;
+      });
   }
 
   // Turn a short or Hinglish request into a detailed English image
