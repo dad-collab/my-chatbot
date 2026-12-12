@@ -3283,6 +3283,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   // ---------- Voice talk mode ----------
 
   var talkActive = false;
+  var talkListening = false;
   var talkRecognition = null;
   var talkWatcher = null;
   var talkWaitingReply = false;
@@ -3321,27 +3322,48 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       talkSetState("", "Voice is not supported in this browser.", "");
       return;
     }
-    talkSetState("listening", "Listening... speak now", "");
+    talkSetState(
+      "listening",
+      "Listening... speak, then tap the orb to send",
+      ""
+    );
     talkRecognition = new SpeechRecognitionCtor();
     talkRecognition.lang = "hi-IN";
     talkRecognition.interimResults = true;
-    talkRecognition.continuous = false;
+    talkRecognition.continuous = true;
+    talkListening = true;
     var finalText = "";
+    var interimText = "";
     var talkError = "";
+    var silenceTimer = null;
     talkRecognition.onresult = function (event) {
-      var interim = "";
+      interimText = "";
       for (var i = 0; i < event.results.length; i++) {
-        if (event.results[i].isFinal) finalText += event.results[i][0].transcript;
-        else interim += event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          finalText += event.results[i][0].transcript;
+        } else {
+          interimText += event.results[i][0].transcript;
+        }
       }
-      talkText.textContent = finalText || interim;
+      talkText.textContent = (finalText + interimText).trim();
+      // Finished a sentence and paused: send it on its own.
+      if (silenceTimer) clearTimeout(silenceTimer);
+      if (finalText.trim()) {
+        silenceTimer = setTimeout(function () {
+          if (talkRecognition) {
+            try { talkRecognition.stop(); } catch (e) {}
+          }
+        }, 1600);
+      }
     };
     talkRecognition.onerror = function (event) {
       talkError = (event && event.error) || "";
     };
     talkRecognition.onend = function () {
+      talkListening = false;
+      if (silenceTimer) clearTimeout(silenceTimer);
       if (!talkActive) return;
-      var spoken = finalText.trim();
+      var spoken = (finalText + interimText).trim();
       if (!spoken) {
         if (talkError === "not-allowed" || talkError === "service-not-allowed") {
           talkSetState(
@@ -3422,10 +3444,14 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   if (talkCloseBtn) talkCloseBtn.addEventListener("click", closeTalk);
   if (talkOrb) {
     talkOrb.addEventListener("click", function () {
-      if (talkActive && !isStreaming) {
-        if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-        talkListen();
+      if (!talkActive || isStreaming) return;
+      if (talkListening && talkRecognition) {
+        // Tap while listening = "I am done, send it".
+        try { talkRecognition.stop(); } catch (e) {}
+        return;
       }
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      talkListen();
     });
   }
 
