@@ -106,6 +106,10 @@
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4.5-4.5L6 21"/></svg>
           Image
         </button>
+        <button id="talkModeBtn" class="mode-btn" type="button" title="Talk with InfoAI by voice">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2"/></svg>
+          Talk
+        </button>
         <select id="personalitySelect" class="personality-select" aria-label="Personality" title="How InfoAI talks">
           <option value="default">Personality: Default</option>
           <option value="teacher">Personality: Teacher</option>
@@ -149,6 +153,14 @@
   </div>
 </div>
 
+<!-- Voice talk mode: speak, InfoAI answers out loud, repeat. -->
+<div class="talk-screen" id="talkScreen" hidden>
+  <div class="talk-orb" id="talkOrb" aria-hidden="true"></div>
+  <p class="talk-status" id="talkStatus">Tap the orb and speak</p>
+  <p class="talk-text" id="talkText"></p>
+  <button id="talkCloseBtn" class="btn-secondary talk-close" type="button">End talk</button>
+</div>
+
 <div class="settings-modal" id="settingsModal" hidden>
   <div class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <h2 id="settingsTitle">Settings</h2>
@@ -168,6 +180,10 @@
         <input id="memoryInput" type="text" placeholder="Add something to remember...">
         <button id="memoryAddBtn" class="btn-secondary" type="button">Add</button>
       </div>
+    </div>
+    <div class="field">
+      <span>Account</span>
+      <div id="accountBox" class="account-box"></div>
     </div>
     <div class="field">
       <span>Backup</span>

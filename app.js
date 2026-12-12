@@ -206,6 +206,13 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   var fileInput = $("fileInput");
   var attachmentPreview = $("attachmentPreview");
   var personalitySelect = $("personalitySelect");
+  var talkModeBtn = $("talkModeBtn");
+  var talkScreen = $("talkScreen");
+  var talkOrb = $("talkOrb");
+  var talkStatus = $("talkStatus");
+  var talkText = $("talkText");
+  var talkCloseBtn = $("talkCloseBtn");
+  var accountBox = $("accountBox");
 
   var previewModal = $("previewModal");
   var previewTitle = $("previewTitle");
@@ -324,6 +331,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   }
 
   function saveChats() {
+    if (typeof scheduleSync === "function") scheduleSync();
     try {
       localStorage.setItem(CHATS_KEY, JSON.stringify(chats));
     } catch (e) {
@@ -950,6 +958,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   var ACTION_ICONS = {
     copy: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
     check: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+    share: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>',
     listen: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>',
     like: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12H4a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1h3zm0 0 4.2-7.2c1.5 0 2.8 1.2 2.8 2.7L13.4 10H20a2 2 0 0 1 2 2.4l-1.2 7.2A2 2 0 0 1 18.8 21H7"/></svg>',
     dislike: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3zm0 0-4.2 7.2c-1.5 0-2.8-1.2-2.8-2.7l.6-4.5H4a2 2 0 0 1-2-2.4l1.2-7.2A2 2 0 0 1 5.2 3H17"/></svg>',
@@ -1007,6 +1016,11 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       });
       bar.appendChild(listenBtn);
     }
+    bar.appendChild(
+      actionButton("share", "Share as photo card", function () {
+        shareReplyCard(msg.content);
+      })
+    );
     var likeBtn = actionButton("like", "Good reply", function () {
       msg.feedback = msg.feedback === "like" ? null : "like";
       saveChats();
@@ -2140,6 +2154,14 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     executeSend(job.chat, job.userMsg, job.text, job.webMode, job.imageMode);
   }
 
+  // Questions that need fresh information trigger a web search on their
+  // own, without the user having to press the Web button first.
+  function needsFreshInfo(text) {
+    return /(\baaj\b|\babhi\b|latest|\bnews\b|khabar|score|mausam|weather|\bprice\b|bhav|\brate\b|kab hai|kab hoga|\btoday\b|current|\blive\b|match|result|election|share market|sensex|nifty|\bgold\b|sona ka|chandi|petrol|diesel|temperature|taapman|202[5-9]|आज|अभी|मौसम|खबर|स्कोर|भाव|ताज़ा)/i.test(
+      text || ""
+    );
+  }
+
   function sendMessage(text) {
     var clean = (text || "").trim();
     if (!clean && !pendingAttachment) return;
@@ -2184,7 +2206,10 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       return;
     }
 
-    executeSend(chat, userMsg, clean, settings.webMode, settings.imageMode);
+    var useWeb =
+      settings.webMode ||
+      (!settings.imageMode && needsFreshInfo(clean));
+    executeSend(chat, userMsg, clean, useWeb, settings.imageMode);
   }
 
   function regenerate() {
@@ -3169,6 +3194,458 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     activeChatId = chats.length > 0 ? chats[0].id : null;
     saveActiveChatId();
   }
+
+
+  // ---------- Share a reply as a photo card ----------
+
+  function shareReplyCard(text) {
+    var clean = (text || "")
+      .replace(/```[\s\S]*?```/g, "")
+      .replace(/[#>*_`|]/g, "")
+      .replace(/\[(.*?)\]\(.*?\)/g, "$1")
+      .trim();
+    if (!clean) return;
+    if (clean.length > 700) clean = clean.slice(0, 700).trim() + "...";
+
+    var W = 1080;
+    var H = 1350;
+    var canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    var ctx = canvas.getContext("2d");
+
+    var bg = ctx.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, "#0b1226");
+    bg.addColorStop(0.55, "#101d3d");
+    bg.addColorStop(1, "#1b1040");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    function glow(x, y, r, color) {
+      var g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, color);
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    glow(180, 160, 420, "rgba(45,212,191,0.28)");
+    glow(940, 320, 460, "rgba(59,130,246,0.30)");
+    glow(820, 1220, 480, "rgba(139,92,246,0.30)");
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "700 54px Sora, Inter, sans-serif";
+    ctx.fillText("InfoAI", 72, 130);
+
+    ctx.font = "400 40px Inter, sans-serif";
+    ctx.fillStyle = "rgba(240,246,255,0.96)";
+    var maxWidth = W - 144;
+    var words = clean.split(/\s+/);
+    var lines = [];
+    var line = "";
+    words.forEach(function (word) {
+      var test = line ? line + " " + word : word;
+      if (ctx.measureText(test).width > maxWidth && line) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = test;
+      }
+    });
+    if (line) lines.push(line);
+    var y = 250;
+    lines.slice(0, 17).forEach(function (l) {
+      ctx.fillText(l, 72, y);
+      y += 58;
+    });
+
+    ctx.font = "500 34px Inter, sans-serif";
+    ctx.fillStyle = "rgba(200,216,245,0.85)";
+    ctx.fillText("Developed by ZINX", 72, H - 72);
+
+    canvas.toBlob(function (blob) {
+      if (!blob) return;
+      var file = new File([blob], "infoai-card.png", { type: "image/png" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        navigator.share({ files: [file], title: "InfoAI" }).catch(function () {});
+      } else {
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "infoai-card.png";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+      }
+    }, "image/png");
+  }
+
+  // ---------- Voice talk mode ----------
+
+  var talkActive = false;
+  var talkRecognition = null;
+  var talkWatcher = null;
+  var talkWaitingReply = false;
+
+  function talkSetState(state, status, text) {
+    talkOrb.className = "talk-orb" + (state ? " " + state : "");
+    if (status) talkStatus.textContent = status;
+    if (text !== undefined) talkText.textContent = text;
+  }
+
+  function talkSpeak(text) {
+    var clean = (text || "")
+      .replace(/```[\s\S]*?```/g, " code block. ")
+      .replace(/[#>*_`|]/g, "")
+      .replace(/\[(.*?)\]\(.*?\)/g, "$1")
+      .trim();
+    if (!clean || !("speechSynthesis" in window)) {
+      talkListen();
+      return;
+    }
+    talkSetState("speaking", "InfoAI is speaking...", clean);
+    var utterance = new SpeechSynthesisUtterance(clean.slice(0, 1200));
+    utterance.lang = /[ऀ-ॿ]/.test(clean) ? "hi-IN" : "en-IN";
+    utterance.rate = 1;
+    utterance.onend = function () {
+      if (talkActive) talkListen();
+    };
+    utterance.onerror = utterance.onend;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(utterance);
+  }
+
+  function talkListen() {
+    if (!talkActive) return;
+    if (!SpeechRecognitionCtor) {
+      talkSetState("", "Voice is not supported in this browser.", "");
+      return;
+    }
+    talkSetState("listening", "Listening... speak now", "");
+    talkRecognition = new SpeechRecognitionCtor();
+    talkRecognition.lang = "hi-IN";
+    talkRecognition.interimResults = true;
+    talkRecognition.continuous = false;
+    var finalText = "";
+    talkRecognition.onresult = function (event) {
+      var interim = "";
+      for (var i = 0; i < event.results.length; i++) {
+        if (event.results[i].isFinal) finalText += event.results[i][0].transcript;
+        else interim += event.results[i][0].transcript;
+      }
+      talkText.textContent = finalText || interim;
+    };
+    talkRecognition.onerror = function () {
+      if (talkActive && !finalText) {
+        talkSetState("", "Could not hear that. Tap the orb to try again.", "");
+      }
+    };
+    talkRecognition.onend = function () {
+      if (!talkActive) return;
+      var spoken = finalText.trim();
+      if (!spoken) return;
+      talkSetState("thinking", "Thinking...", spoken);
+      talkWaitingReply = true;
+      sendMessage(spoken);
+    };
+    try {
+      talkRecognition.start();
+    } catch (e) {
+      talkSetState("", "Tap the orb to speak.", "");
+    }
+  }
+
+  function talkWatchReply() {
+    if (!talkActive || !talkWaitingReply || isStreaming) return;
+    var chat = getActiveChat();
+    if (!chat) return;
+    for (var i = chat.messages.length - 1; i >= 0; i--) {
+      var m = chat.messages[i];
+      if (m.role === "assistant" && m.content) {
+        talkWaitingReply = false;
+        talkSpeak(m.content);
+        return;
+      }
+      if (m.role === "user") return;
+    }
+  }
+
+  function openTalk() {
+    talkActive = true;
+    talkScreen.hidden = false;
+    talkWatcher = setInterval(talkWatchReply, 400);
+    talkListen();
+  }
+
+  function closeTalk() {
+    talkActive = false;
+    talkWaitingReply = false;
+    talkScreen.hidden = true;
+    if (talkWatcher) clearInterval(talkWatcher);
+    talkWatcher = null;
+    if (talkRecognition) {
+      try { talkRecognition.stop(); } catch (e) {}
+      talkRecognition = null;
+    }
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  }
+
+  if (talkModeBtn) {
+    if (!SpeechRecognitionCtor) talkModeBtn.hidden = true;
+    else talkModeBtn.addEventListener("click", openTalk);
+  }
+  if (talkCloseBtn) talkCloseBtn.addEventListener("click", closeTalk);
+  if (talkOrb) {
+    talkOrb.addEventListener("click", function () {
+      if (talkActive && !isStreaming) {
+        if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+        talkListen();
+      }
+    });
+  }
+
+  // ---------- Account sync (optional) ----------
+  // Fill these two values after creating the free database project
+  // (see the setup steps). Until then this section stays quiet and
+  // chats live only in this browser, exactly as before.
+  // The anon key is safe to publish: row-level security in the
+  // database keeps every user's chats private to their own account.
+  var SUPABASE_URL = "";
+  var SUPABASE_ANON_KEY = "";
+  var ACCOUNT_KEY = "infoai-account-v1";
+  var accountSession = null;
+  try {
+    accountSession = JSON.parse(localStorage.getItem(ACCOUNT_KEY) || "null");
+  } catch (e) {
+    accountSession = null;
+  }
+  var syncTimer = null;
+
+  function accountConfigured() {
+    return !!(SUPABASE_URL && SUPABASE_ANON_KEY);
+  }
+
+  function accountHeaders(extra) {
+    var headers = {
+      apikey: SUPABASE_ANON_KEY,
+      "Content-Type": "application/json"
+    };
+    if (accountSession && accountSession.access_token) {
+      headers.Authorization = "Bearer " + accountSession.access_token;
+    }
+    if (extra) {
+      Object.keys(extra).forEach(function (k) { headers[k] = extra[k]; });
+    }
+    return headers;
+  }
+
+  function renderAccountBox(note) {
+    if (!accountBox) return;
+    accountBox.innerHTML = "";
+    var p = document.createElement("p");
+    p.className = "account-note";
+    if (!accountConfigured()) {
+      p.textContent =
+        "Sign in to keep your chats on every phone. Setup is pending — chats are saved in this browser for now.";
+      accountBox.appendChild(p);
+      return;
+    }
+    if (accountSession && accountSession.email) {
+      p.textContent = "Signed in as " + accountSession.email + ". Your chats sync to your account.";
+      accountBox.appendChild(p);
+      var row = document.createElement("div");
+      row.className = "memory-add";
+      var syncBtn = document.createElement("button");
+      syncBtn.className = "btn-secondary";
+      syncBtn.type = "button";
+      syncBtn.textContent = "Sync now";
+      syncBtn.addEventListener("click", function () {
+        syncChats(true);
+      });
+      var outBtn = document.createElement("button");
+      outBtn.className = "btn-secondary";
+      outBtn.type = "button";
+      outBtn.textContent = "Sign out";
+      outBtn.addEventListener("click", function () {
+        accountSession = null;
+        try { localStorage.removeItem(ACCOUNT_KEY); } catch (e) {}
+        renderAccountBox();
+      });
+      row.appendChild(syncBtn);
+      row.appendChild(outBtn);
+      accountBox.appendChild(row);
+    } else {
+      p.textContent = note || "Enter your email and we will send a 6-digit code. No password needed.";
+      accountBox.appendChild(p);
+      var row2 = document.createElement("div");
+      row2.className = "memory-add";
+      var emailInput = document.createElement("input");
+      emailInput.type = "email";
+      emailInput.placeholder = "you@example.com";
+      emailInput.autocomplete = "email";
+      var sendBtn2 = document.createElement("button");
+      sendBtn2.className = "btn-secondary";
+      sendBtn2.type = "button";
+      sendBtn2.textContent = "Send code";
+      sendBtn2.addEventListener("click", function () {
+        requestAccountCode(emailInput.value.trim());
+      });
+      row2.appendChild(emailInput);
+      row2.appendChild(sendBtn2);
+      accountBox.appendChild(row2);
+      var row3 = document.createElement("div");
+      row3.className = "memory-add";
+      var codeInput = document.createElement("input");
+      codeInput.type = "text";
+      codeInput.inputMode = "numeric";
+      codeInput.placeholder = "6-digit code";
+      var verifyBtn = document.createElement("button");
+      verifyBtn.className = "btn-secondary";
+      verifyBtn.type = "button";
+      verifyBtn.textContent = "Sign in";
+      verifyBtn.addEventListener("click", function () {
+        verifyAccountCode(emailInput.value.trim(), codeInput.value.trim());
+      });
+      row3.appendChild(codeInput);
+      row3.appendChild(verifyBtn);
+      accountBox.appendChild(row3);
+    }
+    if (note && accountSession) {
+      var n = document.createElement("p");
+      n.className = "account-note";
+      n.textContent = note;
+      accountBox.appendChild(n);
+    }
+  }
+
+  function requestAccountCode(email) {
+    if (!email || email.indexOf("@") < 1) {
+      renderAccountBox("Please enter a valid email first.");
+      return;
+    }
+    fetch(SUPABASE_URL + "/auth/v1/otp", {
+      method: "POST",
+      headers: accountHeaders(),
+      body: JSON.stringify({ email: email, create_user: true })
+    })
+      .then(function (res) {
+        renderAccountBox(
+          res.ok
+            ? "Code sent to " + email + ". Check your inbox (and spam), then enter it below."
+            : "Could not send the code. Please try again in a minute."
+        );
+      })
+      .catch(function () {
+        renderAccountBox("Could not send the code. Check your connection and try again.");
+      });
+  }
+
+  function verifyAccountCode(email, code) {
+    if (!email || !code) {
+      renderAccountBox("Enter your email and the 6-digit code.");
+      return;
+    }
+    fetch(SUPABASE_URL + "/auth/v1/verify", {
+      method: "POST",
+      headers: accountHeaders(),
+      body: JSON.stringify({ type: "email", email: email, token: code })
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error("verify failed");
+        return res.json();
+      })
+      .then(function (data) {
+        accountSession = {
+          access_token: data.access_token,
+          refresh_token: data.refresh_token,
+          email: (data.user && data.user.email) || email,
+          user_id: data.user && data.user.id
+        };
+        try {
+          localStorage.setItem(ACCOUNT_KEY, JSON.stringify(accountSession));
+        } catch (e) {}
+        renderAccountBox("Signed in. Syncing your chats...");
+        pullChats().then(function () {
+          syncChats(true);
+        });
+      })
+      .catch(function () {
+        renderAccountBox("That code did not work. Check it and try again.");
+      });
+  }
+
+  function pullChats() {
+    if (!accountConfigured() || !accountSession) return Promise.resolve();
+    return fetch(
+      SUPABASE_URL + "/rest/v1/infoai_chats?select=data&user_id=eq." +
+        encodeURIComponent(accountSession.user_id),
+      { headers: accountHeaders() }
+    )
+      .then(function (res) {
+        return res.ok ? res.json() : [];
+      })
+      .then(function (rows) {
+        var remote = rows && rows[0] && rows[0].data;
+        if (!Array.isArray(remote)) return;
+        var byId = {};
+        chats.forEach(function (c) { byId[c.id] = c; });
+        remote.forEach(function (c) {
+          if (c && c.id && !byId[c.id]) chats.push(c);
+        });
+        saveChats();
+        renderChatList();
+        renderMessages();
+      })
+      .catch(function () {});
+  }
+
+  function syncChats(manual) {
+    if (!accountConfigured() || !accountSession) return;
+    var payload = chats.map(function (c) {
+      return {
+        id: c.id,
+        title: c.title,
+        createdAt: c.createdAt,
+        messages: c.messages.map(function (m) {
+          var copy = { role: m.role, content: m.content };
+          if (m.image && m.image.indexOf("data:") !== 0) copy.image = m.image;
+          if (m.sources) copy.sources = m.sources;
+          return copy;
+        })
+      };
+    });
+    fetch(SUPABASE_URL + "/rest/v1/infoai_chats", {
+      method: "POST",
+      headers: accountHeaders({
+        Prefer: "resolution=merge-duplicates"
+      }),
+      body: JSON.stringify({
+        user_id: accountSession.user_id,
+        data: payload,
+        updated_at: new Date().toISOString()
+      })
+    })
+      .then(function (res) {
+        if (manual) {
+          renderAccountBox(
+            res.ok ? "Chats synced." : "Sync failed. Please try again."
+          );
+        }
+      })
+      .catch(function () {
+        if (manual) renderAccountBox("Sync failed. Check your connection.");
+      });
+  }
+
+  function scheduleSync() {
+    if (!accountConfigured() || !accountSession) return;
+    if (syncTimer) clearTimeout(syncTimer);
+    syncTimer = setTimeout(function () { syncChats(false); }, 4000);
+  }
+
+  renderAccountBox();
+  if (accountConfigured() && accountSession) pullChats();
+
 
   openSharedChatIfPresent();
   applyTheme();
