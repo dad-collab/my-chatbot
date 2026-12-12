@@ -119,7 +119,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   var LAST_POLL_IMAGE_KEY = "chat-last-pollinations-image";
   var POLLINATIONS_MIN_GAP_MS = 45000;
   var POLLINATIONS_MAX_CHARS = 16000;
-  var REQUEST_TIMEOUT_MS = 120000;
+  var REQUEST_TIMEOUT_MS = 45000;
 
   // Personality modes: extra instructions appended to the system prompt.
   // The identity and language rules always stay in force.
@@ -1743,6 +1743,20 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       timedOut = true;
       abortController.abort();
     }, REQUEST_TIMEOUT_MS);
+    // If the reply stalls mid-stream, cut it off instead of hanging.
+    var idleTimer = null;
+    function armIdleTimer() {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(function () {
+        timedOut = true;
+        abortController.abort();
+      }, 18000);
+    }
+    function clearIdleTimer() {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+    armIdleTimer();
 
     if (providerId === FALLBACK_PROVIDER) markPollinationsSent();
 
@@ -1790,6 +1804,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
 
         function pump() {
           return reader.read().then(function (result) {
+            armIdleTimer();
             if (result.done) {
               done = true;
               return;
@@ -1843,19 +1858,21 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       .then(
         function () {
           clearTimeout(timeoutId);
+          clearIdleTimer();
           bodyEl.classList.remove("streaming-cursor");
           return { outcome: "done" };
         },
         function (err) {
           clearTimeout(timeoutId);
+          clearIdleTimer();
           bodyEl.classList.remove("streaming-cursor");
           if (err && err.name === "AbortError" && !timedOut) {
             // Stopped by the user; keep whatever arrived so far.
             return { outcome: "stopped" };
           }
           if (timedOut) {
-            var timeoutErr = new Error("Timed out after 120 seconds.");
-            timeoutErr.reason = "timed out after 120 seconds";
+            var timeoutErr = new Error("The reply took too long.");
+            timeoutErr.reason = "reply stalled";
             throw timeoutErr;
           }
           if (err && err.message && err.message.indexOf("Failed to fetch") !== -1) {
@@ -3498,15 +3515,28 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     }
   }
 
+  var talkLastSeen = "";
+  var talkStableSince = 0;
+
   function talkWatchReply() {
-    if (!talkActive || !talkWaitingReply || isStreaming) return;
+    if (!talkActive || !talkWaitingReply) return;
     var chat = getActiveChat();
     if (!chat) return;
     for (var i = chat.messages.length - 1; i >= 0; i--) {
       var m = chat.messages[i];
       if (m.role === "assistant" && m.content) {
-        talkWaitingReply = false;
-        talkSpeak(m.content);
+        if (m.content !== talkLastSeen) {
+          talkLastSeen = m.content;
+          talkStableSince = Date.now();
+          return;
+        }
+        // Speak when streaming finished, or when the text has been
+        // stable for a moment even if the stream is still open.
+        if (!isStreaming || Date.now() - talkStableSince > 2500) {
+          talkWaitingReply = false;
+          talkLastSeen = "";
+          talkSpeak(m.content);
+        }
         return;
       }
       if (m.role === "user") return;
