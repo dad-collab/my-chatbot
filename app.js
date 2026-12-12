@@ -3327,6 +3327,7 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     talkRecognition.interimResults = true;
     talkRecognition.continuous = false;
     var finalText = "";
+    var talkError = "";
     talkRecognition.onresult = function (event) {
       var interim = "";
       for (var i = 0; i < event.results.length; i++) {
@@ -3335,15 +3336,34 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       }
       talkText.textContent = finalText || interim;
     };
-    talkRecognition.onerror = function () {
-      if (talkActive && !finalText) {
-        talkSetState("", "Could not hear that. Tap the orb to try again.", "");
-      }
+    talkRecognition.onerror = function (event) {
+      talkError = (event && event.error) || "";
     };
     talkRecognition.onend = function () {
       if (!talkActive) return;
       var spoken = finalText.trim();
-      if (!spoken) return;
+      if (!spoken) {
+        if (talkError === "not-allowed" || talkError === "service-not-allowed") {
+          talkSetState(
+            "",
+            "Microphone is blocked. Allow microphone permission for this site in your browser, then tap the orb.",
+            ""
+          );
+        } else if (talkError === "network") {
+          talkSetState(
+            "",
+            "Voice needs internet. Check your connection, then tap the orb.",
+            ""
+          );
+        } else if (talkError === "no-speech") {
+          talkSetState("", "I could not hear you. Tap the orb and speak.", "");
+        } else if (talkError === "audio-capture") {
+          talkSetState("", "No microphone found on this device.", "");
+        } else {
+          talkSetState("", "Tap the orb and speak.", "");
+        }
+        return;
+      }
       talkSetState("thinking", "Thinking...", spoken);
       talkWaitingReply = true;
       sendMessage(spoken);
@@ -3371,6 +3391,11 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
   }
 
   function openTalk() {
+    if ("speechSynthesis" in window) {
+      var unlock = new SpeechSynthesisUtterance("");
+      unlock.volume = 0;
+      window.speechSynthesis.speak(unlock);
+    }
     talkActive = true;
     talkScreen.hidden = false;
     talkWatcher = setInterval(talkWatchReply, 400);
