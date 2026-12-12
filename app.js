@@ -3316,7 +3316,108 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
     window.speechSynthesis.speak(utterance);
   }
 
+  var talkRecorder = null;
+  var talkChunks = [];
+  var talkStream = null;
+
+  function talkStopStream() {
+    if (talkStream) {
+      talkStream.getTracks().forEach(function (t) { t.stop(); });
+      talkStream = null;
+    }
+  }
+
+  // Voice talk records with the microphone and transcribes through the
+  // owner's own server, because built-in browser speech recognition
+  // fails on many phones. Tap the orb to start, tap again to send.
   function talkListen() {
+    if (!talkActive) return;
+    if (!navigator.mediaDevices || !window.MediaRecorder) {
+      talkListenBrowser();
+      return;
+    }
+    talkSetState("listening", "Starting microphone...", "");
+    navigator.mediaDevices
+      .getUserMedia({ audio: true })
+      .then(function (stream) {
+        if (!talkActive) {
+          stream.getTracks().forEach(function (t) { t.stop(); });
+          return;
+        }
+        talkStream = stream;
+        talkChunks = [];
+        talkRecorder = new MediaRecorder(stream);
+        talkRecorder.ondataavailable = function (e) {
+          if (e.data && e.data.size) talkChunks.push(e.data);
+        };
+        talkRecorder.onstop = function () {
+          talkListening = false;
+          talkStopStream();
+          var blob = new Blob(talkChunks, {
+            type: talkRecorder.mimeType || "audio/webm"
+          });
+          talkChunks = [];
+          if (!talkActive) return;
+          if (blob.size < 1500) {
+            talkSetState("", "That was too short. Tap the orb and speak.", "");
+            return;
+          }
+          talkSetState("thinking", "Listening to your words...", "");
+          fetch(PROXY_URL + "/api/transcribe", {
+            method: "POST",
+            headers: { "Content-Type": blob.type || "audio/webm" },
+            body: blob
+          })
+            .then(function (res) {
+              return res.json().then(function (data) {
+                return { ok: res.ok, data: data };
+              });
+            })
+            .then(function (r) {
+              if (!talkActive) return;
+              var spoken = r.ok && r.data && r.data.text;
+              if (!spoken) {
+                talkSetState(
+                  "",
+                  (r.data && r.data.error) ||
+                    "Could not hear that. Tap the orb and speak again.",
+                  ""
+                );
+                return;
+              }
+              talkSetState("thinking", "Thinking...", spoken);
+              talkWaitingReply = true;
+              sendMessage(spoken);
+            })
+            .catch(function () {
+              if (talkActive) {
+                talkSetState(
+                  "",
+                  "Voice service could not be reached. Tap the orb to try again.",
+                  ""
+                );
+              }
+            });
+        };
+        talkRecorder.start();
+        talkListening = true;
+        talkSetState(
+          "listening",
+          "Recording... speak, then tap the orb to send",
+          ""
+        );
+      })
+      .catch(function () {
+        talkSetState(
+          "",
+          "Microphone is blocked. Allow microphone permission for this site in your browser, then tap the orb.",
+          ""
+        );
+      });
+  }
+
+  function talkListenBrowser() {
+
     if (!talkActive) return;
     if (!SpeechRecognitionCtor) {
       talkSetState("", "Voice is not supported in this browser.", "");
@@ -3434,20 +3535,30 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
       try { talkRecognition.stop(); } catch (e) {}
       talkRecognition = null;
     }
+    if (talkRecorder && talkRecorder.state === "recording") {
+      try { talkRecorder.stop(); } catch (e) {}
+    }
+    talkRecorder = null;
+    talkListening = false;
+    talkStopStream();
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   }
 
   if (talkModeBtn) {
-    if (!SpeechRecognitionCtor) talkModeBtn.hidden = true;
+    if (!SpeechRecognitionCtor && !window.MediaRecorder) talkModeBtn.hidden = true;
     else talkModeBtn.addEventListener("click", openTalk);
   }
   if (talkCloseBtn) talkCloseBtn.addEventListener("click", closeTalk);
   if (talkOrb) {
     talkOrb.addEventListener("click", function () {
       if (!talkActive || isStreaming) return;
-      if (talkListening && talkRecognition) {
+      if (talkListening) {
         // Tap while listening = "I am done, send it".
-        try { talkRecognition.stop(); } catch (e) {}
+        if (talkRecorder && talkRecorder.state === "recording") {
+          talkRecorder.stop();
+        } else if (talkRecognition) {
+          try { talkRecognition.stop(); } catch (e) {}
+        }
         return;
       }
       if ("speechSynthesis" in window) window.speechSynthesis.cancel();
