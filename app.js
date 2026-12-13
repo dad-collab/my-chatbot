@@ -3404,6 +3404,8 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
               }
               talkSetState("thinking", "Thinking...", spoken);
               talkWaitingReply = true;
+              talkWaitStartedAt = Date.now();
+              talkRetried = false;
               sendMessage(spoken);
             })
             .catch(function () {
@@ -3517,9 +3519,45 @@ var PROXY_URL = "https://infoai-proxy.vercel.app";
 
   var talkLastSeen = "";
   var talkStableSince = 0;
+  var talkWaitStartedAt = 0;
+  var talkRetried = false;
 
   function talkWatchReply() {
     if (!talkActive || !talkWaitingReply) return;
+    // Never sit on "Thinking..." forever: if nothing arrives, reset
+    // the stuck send and try once more, then say so honestly.
+    if (talkWaitStartedAt && Date.now() - talkWaitStartedAt > 30000) {
+      var stuckChat = getActiveChat();
+      var lastUser = null;
+      var hasReply = false;
+      if (stuckChat) {
+        for (var k = stuckChat.messages.length - 1; k >= 0; k--) {
+          if (stuckChat.messages[k].role === "assistant" && stuckChat.messages[k].content) {
+            hasReply = true;
+            break;
+          }
+          if (stuckChat.messages[k].role === "user") {
+            lastUser = stuckChat.messages[k];
+            break;
+          }
+        }
+      }
+      if (!hasReply && lastUser && !talkRetried) {
+        talkRetried = true;
+        talkWaitStartedAt = Date.now();
+        stopGeneration();
+        talkSetState("thinking", "That took too long — trying again...", lastUser.content);
+        setTimeout(function () {
+          if (talkActive && talkWaitingReply) sendMessage(lastUser.content);
+        }, 600);
+        return;
+      }
+      if (!hasReply && talkRetried) {
+        talkWaitingReply = false;
+        talkSetState("", "Reply is not coming right now. Tap the orb and try again.", "");
+        return;
+      }
+    }
     var chat = getActiveChat();
     if (!chat) return;
     for (var i = chat.messages.length - 1; i >= 0; i--) {

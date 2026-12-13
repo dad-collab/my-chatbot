@@ -1,7 +1,7 @@
 // InfoAI service worker: keeps the app shell available offline and lets
 // the app be installed on the home screen. API calls always go to the
 // network; only the app's own files are cached.
-var CACHE = "infoai-shell-v2";
+var CACHE = "infoai-shell-v3";
 var SHELL = [
   ".",
   "index.html",
